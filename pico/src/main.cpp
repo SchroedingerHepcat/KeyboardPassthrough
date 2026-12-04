@@ -13,6 +13,8 @@ Endpoint endpoint;
 Decoder decoder;
 Encoded response;
 std::size_t written;
+// GET_REPORT reflects the last report accepted by TinyUSB. A newer queued
+// report must wait its turn because USB may still be sending a key press.
 Report submitted;
 
 bool available() { return tud_mounted() && !tud_suspended(); }
@@ -30,6 +32,8 @@ void uartTraffic(std::uint32_t now)
     {
         registers->dr = response.bytes[written++];
     }
+    // Reserve the response buffer until its last byte enters the UART.
+    // Leave RX work for the next loop so USB and the watchdog keep running.
     if (written < response.size)
     {
         return;
@@ -108,6 +112,8 @@ int main()
     watchdog_enable(1000, true);
     while (true)
     {
+        // UART work stays bounded so a busy serial line cannot starve USB
+        // servicing or delay the session timeout.
         tud_task();
         const auto now = to_ms_since_boot(get_absolute_time());
         endpoint.tick(now, available());
