@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 package=$(realpath -- "${1:?Specify the built Arch package}")
 [[ -f $package ]]
-for tool in docker qemu-system-x86_64 mke2fs sudo; do command -v "$tool" >/dev/null; done
+for tool in docker qemu-system-x86_64 mke2fs debugfs sudo; do command -v "$tool" >/dev/null; done
 
 work=$(mktemp -d)
 container=
@@ -15,11 +15,14 @@ trap cleanup EXIT
 stage=provision
 report_failure() {
     local details=
-    if [[ -f $work/$stage.log ]]; then
+    if [[ $stage == console ]]; then
+        details=$(tail -30 "$work/console.log"; cat "$work/guest.log" "$work/debugfs.err")
+    elif [[ -f $work/$stage.log ]]; then
         details=$(tr -d '\r' <"$work/$stage.log" |
             awk '/KEYPASS_VM_RESULT|error:|Error:|Failed|failed|panic|No such|not found|reboot:/ { print }' |
             tail -8)
     fi
+    details=${details//$'\r'/}
     details=${details//%/%25}
     details=${details//$'\n'/%0A}
     printf '::error title=Arch VM %s::%s\n' "$stage" "${details:-See the VM job log}"
@@ -78,13 +81,13 @@ accelerator=tcg
 if [[ -w /dev/kvm ]]; then accelerator=kvm; fi
 stage=console
 vm_status=0
-timeout 240 qemu-system-x86_64 -accel "$accelerator" -m 1536 -smp 2 -display none -monitor none -serial stdio -no-reboot -nic none -kernel "$work/vmlinuz" -initrd "$work/initramfs" -drive "file=$work/disk.ext4,format=raw,if=virtio" -append 'root=/dev/vda rw console=ttyS0 systemd.journald.forward_to_console=0' |
+timeout 240 qemu-system-x86_64 -accel "$accelerator" -m 1536 -smp 2 -display none -monitor none -serial stdio -no-reboot -nic none -kernel "$work/vmlinuz" -initrd "$work/initramfs" -drive "file=$work/disk.ext4,format=raw,if=virtio" -append 'root=/dev/vda rw console=ttyS0 systemd.show_status=1' |
     tee "$work/console.log" || vm_status=$?
 printf 'KEYPASS_VM_RESULT=QEMU exit %d\n' "$vm_status" | tee -a "$work/console.log"
-debugfs -R "cat /var/log/keypass-ci.log" "$work/disk.ext4" 2>&1 | tee -a "$work/console.log"
-result=$(debugfs -R "cat /var/log/keypass-ci.result" "$work/disk.ext4" 2>"$work/debugfs.err")
+sudo debugfs -R 'cat /var/log/keypass-ci.log' "$work/disk.ext4" >"$work/guest.log" 2>&1
+result=$(sudo debugfs -R 'cat /var/log/keypass-ci.result' "$work/disk.ext4" 2>"$work/debugfs.err")
+cat "$work/guest.log"
 if [[ $result != PASS || $vm_status != 0 ]]; then
-    cat "$work/debugfs.err" >>"$work/console.log"
     report_failure
     exit 1
 fi
