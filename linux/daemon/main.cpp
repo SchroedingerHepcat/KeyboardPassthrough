@@ -335,9 +335,11 @@ void Daemon::switchMode(Mode target)
             }
         }
     }
-    // Queue a release before any new remote reports. If the transport
-    // cannot accept it, close the session and let the Pico watchdog clear it.
-    if (!serial_.release() && serial_.ready())
+    if (target == Mode::Local)
+    {
+        serial_.finishRemote();
+    }
+    else if (!serial_.release() && serial_.ready())
     {
         serial_.close("serial release queue full", Clock::now());
     }
@@ -806,7 +808,6 @@ void Daemon::run()
                 if (signal.ssi_signo != SIGHUP)
                 {
                     switchMode(Mode::Local);
-                    serial_.service(0, polled);
                     return;
                 }
                 try
