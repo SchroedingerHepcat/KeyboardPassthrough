@@ -20,6 +20,8 @@ constexpr tusb_desc_device_t device{.bLength = sizeof(tusb_desc_device_t),
                                     .iSerialNumber = 0,
                                     .bNumConfigurations = 1};
 
+// The shared wire Report has the same eight-byte layout as a USB boot
+// keyboard report. Keep this descriptor and that layout in sync.
 constexpr uint8_t report[] = {TUD_HID_REPORT_DESC_KEYBOARD()};
 constexpr uint8_t configuration[] = {
     TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN, 0,
