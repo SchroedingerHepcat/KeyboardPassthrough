@@ -21,3 +21,18 @@ jobs:
           name: keypass-arch
           path: build/arch-ci/*.pkg.tar.zst
           if-no-files-found: error
+  lifecycle:
+    name: Boot Arch and exercise the installed service
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: keypass-arch
+          path: build/arch-vm
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 e2fsprogs
+          bash scripts/ci-arch-vm.sh build/arch-vm/*.pkg.tar.zst

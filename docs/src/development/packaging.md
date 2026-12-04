@@ -19,3 +19,8 @@ Arch chroot using Arch devtools, run namcap, and recreate `.SRCINFO` with
 to the release commit or a checksummed stable source archive. Copy only
 `PKGBUILD` and `.SRCINFO` into the AUR Git checkout, inspect the diff, commit,
 and push to AUR only after approval. GitHub Actions never pushes to AUR.
+
+After the package checks, CI boots an Arch guest with systemd and exercises
+the packaged service. It installs and starts the unit, reinstalls the same
+artifact while the unit is running to exercise the upgrade path, checks for a
+new service invocation and preserved configuration, then removes the package.
