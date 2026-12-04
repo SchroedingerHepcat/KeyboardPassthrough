@@ -3,6 +3,7 @@ set -euo pipefail
 # Run only in the disposable VM created by ci-arch-vm.sh.
 [[ -e /etc/keypass-ci-guest ]] || exit 2
 trap 'systemctl --no-block poweroff' EXIT
+trap 'echo KEYPASS_VM_RESULT=FAIL at line "$LINENO"' ERR
 cd /root/keypass-fixture
 
 printf '\n' | bash scripts/install.sh --enable /root/keypass.pkg.tar.zst

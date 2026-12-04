@@ -12,10 +12,23 @@ cleanup() {
     sudo rm -rf -- "$work"
 }
 trap cleanup EXIT
+stage=provision
+report_failure() {
+    local details=
+    if [[ -f $work/$stage.log ]]; then
+        details=$(tr -d '\r' <"$work/$stage.log" |
+            awk '/KEYPASS_VM_RESULT|error:|Error:|Failed|failed|panic|No such|not found|reboot:/ { print }' |
+            tail -8)
+    fi
+    details=${details//%/%25}
+    details=${details//$'\n'/%0A}
+    printf '::error title=Arch VM %s::%s\n' "$stage" "${details:-See the VM job log}"
+}
+trap report_failure ERR
 mkdir "$work/root"
 image='archlinux@sha256:25f10772416c8021a1a6bbdc2598c76b71645cc405335b52c02d13bdf37059a3'
 container=$(docker create -i "$image" bash -se)
-docker start -ai "$container" <<'PROVISION'
+docker start -ai "$container" <<'PROVISION' 2>&1 | tee "$work/provision.log"
 pacman -Syu --noconfirm --needed linux sudo libevdev python systemd-libs tomlplusplus
 shopt -s nullglob
 kernels=(/usr/lib/modules/*/vmlinuz)
@@ -33,6 +46,7 @@ rm -f /var/cache/pacman/pkg/*
 systemd-machine-id-setup
 touch /etc/keypass-ci-guest
 PROVISION
+stage=prepare-disk
 docker export "$container" | sudo tar -xf - -C "$work/root"
 docker cp "$container:/boot/keypass-vmlinuz" "$work/vmlinuz"
 docker cp "$container:/boot/keypass-initramfs.img" "$work/initramfs"
@@ -50,8 +64,9 @@ After=basic.target
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/bash /root/keypass-fixture/scripts/test-arch-service.sh
-StandardOutput=journal+console
-StandardError=journal+console
+StandardOutput=tty
+StandardError=inherit
+TTYPath=/dev/ttyS0
 
 [Install]
 WantedBy=multi-user.target
@@ -61,6 +76,7 @@ truncate -s 4G "$work/disk.ext4"
 sudo mke2fs -q -t ext4 -F -d "$guest" "$work/disk.ext4"
 accelerator=tcg
 if [[ -w /dev/kvm ]]; then accelerator=kvm; fi
+stage=console
 timeout 240 qemu-system-x86_64 -accel "$accelerator" -m 1536 -smp 2 -display none -monitor none -serial stdio -no-reboot -nic none -kernel "$work/vmlinuz" -initrd "$work/initramfs" -drive "file=$work/disk.ext4,format=raw,if=virtio" -append 'root=/dev/vda rw console=ttyS0 systemd.journald.forward_to_console=0' |
-    tee "$work/console"
-grep -Eq '^KEYPASS_VM_RESULT=PASS[[:space:]]*$' "$work/console"
+    tee "$work/console.log"
+grep -Eq '^KEYPASS_VM_RESULT=PASS[[:space:]]*$' "$work/console.log"
