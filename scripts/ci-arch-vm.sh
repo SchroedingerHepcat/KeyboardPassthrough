@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 package=$(realpath -- "${1:?Specify the built Arch package}")
 [[ -f $package ]]
-for tool in docker qemu-system-x86_64 mke2fs debugfs sudo; do command -v "$tool" >/dev/null; done
+for tool in docker qemu-system-x86_64 mke2fs sudo; do command -v "$tool" >/dev/null; done
 
 work=$(mktemp -d)
 container=
@@ -16,7 +16,7 @@ stage=provision
 report_failure() {
     local details=
     if [[ $stage == console ]]; then
-        details=$(tail -30 "$work/console.log"; tail -40 "$work/guest.log"; cat "$work/debugfs.err")
+        details=$(tail -15 "$work/console.log"; tail -40 "$work/guest.log")
     elif [[ -f $work/$stage.log ]]; then
         details=$(tr -d '\r' <"$work/$stage.log" |
             awk '/KEYPASS_VM_RESULT|error:|Error:|Failed|failed|panic|No such|not found|reboot:/ { print }' |
@@ -81,14 +81,18 @@ accelerator=tcg
 if [[ -w /dev/kvm ]]; then accelerator=kvm; fi
 stage=console
 vm_status=0
-timeout 240 qemu-system-x86_64 -accel "$accelerator" -m 1536 -smp 2 -display none -monitor none -serial stdio -no-reboot -nic none -kernel "$work/vmlinuz" -initrd "$work/initramfs" -drive "file=$work/disk.ext4,format=raw,if=virtio" -append 'root=/dev/vda rw console=ttyS0 systemd.show_status=1 systemd.log_color=0' |
+touch "$work/guest.log"
+# Give the test its own serial port so boot and shutdown messages cannot
+# interrupt the result marker. The test log stays available after shutdown.
+timeout 240 qemu-system-x86_64 -accel "$accelerator" -m 1536 -smp 2 \
+    -display none -monitor none -serial stdio -serial "file:$work/guest.log" \
+    -no-reboot -nic none -kernel "$work/vmlinuz" -initrd "$work/initramfs" \
+    -drive "file=$work/disk.ext4,format=raw,if=virtio" \
+    -append 'root=/dev/vda rw console=ttyS0 systemd.show_status=1' 2>&1 |
     tee "$work/console.log" || vm_status=$?
 printf 'KEYPASS_VM_RESULT=QEMU exit %d\n' "$vm_status" | tee -a "$work/console.log"
-# The stopped guest's result is a known file. Skip allocation bitmaps, which
-# older host e2fsprogs can reject after the guest kernel updates the disk.
-sudo debugfs -c -R 'cat /var/log/keypass-ci.log' "$work/disk.ext4" 2>&1 | tee "$work/guest.log"
-result=$(sudo debugfs -c -R 'cat /var/log/keypass-ci.result' "$work/disk.ext4" 2>"$work/debugfs.err")
-if [[ $result != PASS || $vm_status != 0 ]]; then
+cat "$work/guest.log"
+if [[ $vm_status != 0 ]] || ! tr -d '\r' <"$work/guest.log" | grep -Fx 'KEYPASS_VM_RESULT=PASS' >/dev/null; then
     report_failure
     exit 1
 fi
