@@ -1,7 +1,7 @@
 # Packaging and AUR
 
 Use an updated Arch build environment with `base-devel` and package build
-dependencies. From a committed checkout:
+dependencies. Run the build from a committed checkout.
 
 ```bash
 KEYPASS_SOURCE_URL="$PWD" KEYPASS_SOURCE_REF="commit=$(git rev-parse HEAD)" bash scripts/build-package.sh --syncdeps

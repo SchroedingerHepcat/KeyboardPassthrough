@@ -2,7 +2,7 @@
 
 Left Ctrl + left Alt + F12 returns to LOCAL. Left Ctrl + left Alt + F11 toggles
 modes. Configure a dedicated REMOTE shortcut in the TOML file if desired.
-Use exact left/right Linux modifier names and write the trigger last:
+Use exact left/right Linux modifier names. Place the trigger after the modifiers.
 
 ```toml
 [shortcuts]
@@ -16,7 +16,7 @@ Modifiers are forwarded immediately to keep ordinary typing responsive and may
 already have reached the active destination. A mode switch releases forwarded
 keys and suppresses held keys until they are physically released.
 
-Optional Sway bindings can operate the daemon from an unselected keyboard:
+Sway bindings can operate the daemon from an unselected keyboard.
 
 ```sway
 bindsym $mod+F10 exec keypass remote

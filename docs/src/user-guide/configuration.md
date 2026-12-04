@@ -4,7 +4,7 @@ The daemon reads `/etc/keypass/keypass.toml` at boot. An empty configuration
 defaults to LOCAL with no grabs and no serial probes. The installed example is
 `/usr/share/doc/keypass/keypass.toml` on Arch packages.
 
-Validate a file before loading it:
+Run configuration validation before reloading the service.
 
 ```bash
 keypass config validate /etc/keypass/keypass.toml
