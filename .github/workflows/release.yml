@@ -15,6 +15,7 @@ jobs:
       - run: |
           tag=$GITHUB_REF_NAME
           [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          # Tags on unreviewed feature branches must never publish artifacts.
           git merge-base --is-ancestor HEAD origin/master
           grep -Fx "project(KeyPass VERSION ${tag#v} LANGUAGES CXX)" CMakeLists.txt
           grep -Fx "project(KeyPassPico VERSION ${tag#v} LANGUAGES C CXX ASM)" pico/CMakeLists.txt

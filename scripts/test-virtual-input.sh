@@ -12,6 +12,8 @@ test_executable=$1
 export KEYPASS_TEST_DAEMON=$2
 export KEYPASS_TEST_DIR
 KEYPASS_TEST_DIR=$(mktemp -d)
+# The per-run prefix limits matching to fixture keyboards created by this
+# test, even when the runner exposes other input devices.
 export KEYPASS_TEST_PREFIX="KeyPassVirtual-${KEYPASS_TEST_DIR##*.}"
 mkdir -p /run/udev/rules.d
 rule=$(mktemp --suffix=.rules /run/udev/rules.d/70-keypass-virtual-XXXXXX)
