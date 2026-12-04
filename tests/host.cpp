@@ -1,3 +1,4 @@
+#include "input_order.hpp"
 #include "platform.hpp"
 #include "serial.hpp"
 
@@ -35,6 +36,58 @@ Device adapter(std::string node, std::string id, std::string path)
     device.serial = std::move(id);
     device.physicalPath = std::move(path);
     return device;
+}
+
+TEST(InputOrder, LaterTriggerWaitsForEarlierModifierAcrossReadBudget)
+{
+    struct Stream
+    {
+        std::optional<input_event> next;
+        std::vector<input_event> input;
+        std::size_t offset{};
+    };
+    const auto event = [](long microseconds, unsigned type, unsigned code)
+    {
+        input_event value{};
+        value.input_event_usec = microseconds;
+        value.type = type;
+        value.code = code;
+        return value;
+    };
+    // The trigger is already visible, but the other stream needs more than
+    // one reactor budget to reach its modifier.
+    std::array<Stream, 2> streams{
+        Stream{{}, {event(90, EV_KEY, KEY_F12)}},
+        Stream{{},
+               std::vector<input_event>(64, event(10, EV_SYN, SYN_REPORT))}};
+    streams[1].input.push_back(event(80, EV_KEY, KEY_LEFTCTRL));
+
+    unsigned budget = 64;
+    const auto fill = [&](Stream &stream)
+    {
+        while (stream.offset != stream.input.size() && budget != 0)
+        {
+            --budget;
+            const auto current = stream.input[stream.offset++];
+            if (current.type == EV_KEY)
+            {
+                stream.next = current;
+                return true;
+            }
+        }
+        return stream.offset == stream.input.size();
+    };
+
+    EXPECT_EQ(nextInput(streams, fill), nullptr);
+    ASSERT_TRUE(streams[0].next);
+    budget = 64;
+    auto *selected = nextInput(streams, fill);
+    ASSERT_EQ(selected, &streams[1]);
+    EXPECT_EQ(selected->next->code, KEY_LEFTCTRL);
+    selected->next.reset();
+    selected = nextInput(streams, fill);
+    ASSERT_EQ(selected, &streams[0]);
+    EXPECT_EQ(selected->next->code, KEY_F12);
 }
 
 TEST(Discovery, TracksHardwareSerialAcrossPortAndNodeChanges)
