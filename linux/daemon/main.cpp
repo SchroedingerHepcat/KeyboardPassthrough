@@ -178,6 +178,7 @@ class Daemon
     void reload();
     void applyReload();
     std::string command(std::string_view request);
+    int poll(pollfd *fds, nfds_t count, int timeout) const;
     void acceptPeer();
     void serve(Peer &peer);
     Json status() const;
@@ -762,6 +763,18 @@ void Daemon::serve(Peer &peer)
     send(peer.fd.get(), response.data(), response.size(), MSG_NOSIGNAL);
 }
 
+int Daemon::poll(pollfd *fds, nfds_t count, int timeout) const
+{
+    if (const auto deadline = serial_.releaseDeadline())
+    {
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
+            *deadline - Clock::now());
+        timeout = std::min(timeout,
+                           static_cast<int>(std::max(0ms, remaining).count()));
+    }
+    return ::poll(fds, count, timeout);
+}
+
 void Daemon::run()
 {
     sd_notify(0, "READY=1");
@@ -822,15 +835,7 @@ void Daemon::run()
                 return grab.next ||
                        libevdev_has_event_pending(grab.evdev.get()) > 0;
             });
-        int timeout = pending ? 0 : 50;
-        if (const auto deadline = serial_.releaseDeadline())
-        {
-            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
-                *deadline - Clock::now());
-            timeout = std::min(
-                timeout, static_cast<int>(std::max(0ms, remaining).count()));
-        }
-        if (poll(watched.data(), watched.size(), timeout) < 0)
+        if (poll(watched.data(), watched.size(), pending ? 0 : 50) < 0)
         {
             if (errno == EINTR)
             {
