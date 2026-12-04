@@ -59,4 +59,4 @@ The isolated input suite also drives the daemon from virtual keyboards to the
 Pico protocol simulator over a PTY. A test-only daemon executable supplies the
 PTY adapter identity. The production executable uses ordinary udev discovery.
 The tests check exact HID reports, ignored devices and shortcut triggers,
-held keys across mode changes, and LOCAL recovery after transport loss.
+held keys across mode changes and reload, and LOCAL recovery after transport loss.
