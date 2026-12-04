@@ -196,6 +196,8 @@ void Serial::service(short events, Clock::time_point now)
     {
         close("Pico reply timed out", now);
     }
+    // Only the handshake and heartbeat expect replies. HID reports share
+    // their sequence space but flow without a round trip per key event.
     if (ready_ && !reply_ && now >= heartbeat_)
     {
         replySequence_ = sequence_;

@@ -79,6 +79,8 @@ void writeEnrollment(std::string_view link, const std::string &path)
     }
     config.insert_or_assign("serial", std::move(replacement));
 
+    // Stage on the same filesystem so rename publishes the validated
+    // config atomically while the daemon can still read the original.
     auto temp = path + ".enroll.XXXXXX";
     Fd file(mkstemp(temp.data()));
     if (!file)

@@ -21,6 +21,8 @@ struct Status
     std::string json;
 };
 
+// Synchronous client for a running daemon. Each call opens its own Unix
+// socket connection. Transport and daemon errors surface as ControlError.
 class Client
 {
   public:
@@ -36,6 +38,8 @@ class Client
     std::string config() const;
     void reload() const;
     void setShortcut(std::string_view operation, std::string_view chord) const;
+    // Pass the bare command here. request() adds the protocol prefix and
+    // returns the successful response payload without its status prefix.
     std::string request(std::string_view command) const;
 
   private:

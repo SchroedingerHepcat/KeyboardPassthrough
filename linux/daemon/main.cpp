@@ -252,6 +252,8 @@ void Daemon::openInput(const Device &device)
         throw systemError("inspect selected evdev interface");
     }
     Evdev dev(raw, libevdev_free);
+    // Hotplug can reuse an event node between discovery and open.
+    // Confirm the identity of the actual descriptor before grabbing it.
     struct stat info{};
     if (fstat(fd.get(), &info) != 0 || !S_ISCHR(info.st_mode))
     {
@@ -283,6 +285,8 @@ void Daemon::openInput(const Device &device)
                 "waiting for the selected keyboard's keys to be released");
         }
     }
+    // processInputs compares timestamps across keyboards to preserve chord
+    // order, so every grabbed device must use the same clock.
     if (libevdev_set_clock_id(raw, CLOCK_MONOTONIC) < 0)
     {
         throw std::runtime_error("cannot select a monotonic input event clock");
@@ -330,6 +334,8 @@ void Daemon::switchMode(Mode target)
             }
         }
     }
+    // Queue a release before any new remote reports. If the transport
+    // cannot accept it, close the session and let the Pico watchdog clear it.
     if (!serial_.release() && serial_.ready())
     {
         serial_.close("serial release queue full", Clock::now());
@@ -514,6 +520,8 @@ void Daemon::processInputs(const std::vector<pollfd> &watched)
         switchMode(Mode::Local);
         dirty_ = true;
     }
+    // poll order depends on the descriptor layout, so a modifier from
+    // one keyboard and a trigger from another must be ordered by event time.
     std::ranges::sort(pending_, {},
                       [](const PendingKey &key)
                       {
@@ -729,6 +737,8 @@ void Daemon::run()
     {
         const auto now = Clock::now();
         const auto boot = bootTime();
+        // The boot clock includes suspend time. Its drift relative to the
+        // monotonic clock invalidates a pre-suspend remote session.
         if (now - last > 500ms || boot - lastBoot - (now - last) > 100ms)
         {
             switchMode(Mode::Local);
@@ -763,6 +773,7 @@ void Daemon::run()
         {
             watched.push_back({peer.fd.get(), POLLIN, 0});
         }
+        // libevdev can still hold unread events after the kernel fd drains.
         const bool pending = std::ranges::any_of(
             grabs_, [](const Grab &grab)
             { return libevdev_has_event_pending(grab.evdev.get()) > 0; });
