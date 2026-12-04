@@ -7,6 +7,47 @@
 using namespace keypass;
 using namespace keypass::wire;
 
+TEST(Protocol, MatchesIndependentlyCalculatedVersionOneBytes)
+{
+    // CRC-16/CCITT-FALSE over header from revision through payload.
+    // These vectors fix byte order and field offsets independently of encode().
+    constexpr std::array<std::uint8_t, 16> state{
+        0x4b, 0xa7, 0x01, 0x05, 0x2a, 0x08, 0x01, 0x00,
+        0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3, 0xcb};
+    constexpr std::array<std::uint8_t, 8> release{0x4b, 0xa7, 0x01, 0x06,
+                                                  0xff, 0x00, 0x2b, 0x43};
+
+    const auto packed = encode({Type::State, 42, 8, {1, 0, 4}});
+    EXPECT_THAT(std::span(packed.bytes).first(packed.size),
+                testing::ElementsAreArray(state));
+    const auto empty = encode({Type::Release, 255, 0});
+    EXPECT_THAT(std::span(empty.bytes).first(empty.size),
+                testing::ElementsAreArray(release));
+
+    Decoder decoder;
+    for (auto byte : std::span(state).first(state.size() - 1))
+    {
+        EXPECT_FALSE(decoder.push(byte));
+    }
+    const auto decoded = decoder.push(state.back());
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded->revision, 1);
+    EXPECT_EQ(decoded->sequence, 42);
+    EXPECT_EQ(decoded->type, Type::State);
+    EXPECT_THAT(std::span(decoded->payload).first(decoded->size),
+                testing::ElementsAre(1, 0, 4, 0, 0, 0, 0, 0));
+    for (auto byte : std::span(release).first(release.size() - 1))
+    {
+        EXPECT_FALSE(decoder.push(byte));
+    }
+    const auto decodedRelease = decoder.push(release.back());
+    ASSERT_TRUE(decodedRelease);
+    EXPECT_EQ(decodedRelease->type, Type::Release);
+    EXPECT_EQ(decodedRelease->sequence, 255);
+    EXPECT_EQ(decodedRelease->size, 0);
+    EXPECT_EQ(decoder.errors(), 0u);
+}
+
 TEST(Protocol, RecoversAfterCorruption)
 {
     const auto packet = encode({Type::State, 42, 8, {1, 0, 4}});
