@@ -135,6 +135,65 @@ void handshake(Serial &serial, SimulatedPico &pico, Clock::time_point start)
     service(serial, start + 1ms);
 }
 
+TEST(Serial, IgnoresUnrelatedAliasesButRevalidatesTheEnrolledLink)
+{
+    char directory[] = "/tmp/keypass-alias-XXXXXX";
+    ASSERT_NE(mkdtemp(directory), nullptr);
+    const auto path = std::filesystem::path(directory);
+    struct Cleanup
+    {
+        std::filesystem::path path;
+        ~Cleanup()
+        {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    } cleanup{path};
+
+    SimulatedPico pico;
+    SimulatedPico other;
+    const auto enrolled = (path / "by-path").string();
+    const auto unrelated = (path / "by-id").string();
+    std::filesystem::create_symlink(pico.device.node, enrolled);
+    std::filesystem::create_symlink(other.device.node, unrelated);
+    pico.device.links = {enrolled, unrelated};
+    Selector selector;
+    selector.link = enrolled;
+    const std::vector devices{pico.device};
+    const auto selection = resolve(selector, devices);
+    ASSERT_EQ(selection.device, &devices.front());
+
+    Serial serial;
+    const auto start = Clock::now();
+    serial.refresh(selection, 115200, start);
+    service(serial, start);
+    pico.receive(0);
+    service(serial, start + 1ms);
+    ASSERT_TRUE(serial.ready()) << serial.status();
+    serial.close("test reopens adapter", start + 1ms);
+
+    std::filesystem::remove(enrolled);
+    std::filesystem::create_symlink(other.device.node, enrolled);
+    serial.refresh(selection, 115200, start + 300ms);
+    EXPECT_EQ(serial.fd(), -1);
+    EXPECT_EQ(serial.status()["error"], "serial identity changed during open");
+
+    std::filesystem::remove(enrolled);
+    serial.refresh(selection, 115200, start + 600ms);
+    EXPECT_EQ(serial.fd(), -1);
+    EXPECT_EQ(serial.status()["error"], "serial identity changed during open");
+
+    selector.link.clear();
+    selector.physicalPath = pico.device.physicalPath;
+    const auto topology = resolve(selector, devices);
+    ASSERT_EQ(topology.device, &devices.front());
+    serial.refresh(topology, 115200, start + 1100ms);
+    service(serial, start + 1100ms);
+    pico.receive(10);
+    service(serial, start + 1101ms);
+    EXPECT_TRUE(serial.ready()) << serial.status();
+}
+
 TEST(Serial, NegotiatesSendsOrderedStatesAndRecoversOnNewEndpoint)
 {
     Serial serial;

@@ -6,7 +6,7 @@ selector combines supplied attributes by equality. Multiple matches are an
 error even when one candidate was previously in use.
 
 After choosing the sole allowed adapter, KeyPass opens it nonblocking, checks
-known devlinks, configures the line and waits for the Pico identity response.
+the enrolled devlink, when configured,, configures the line and waits for the Pico identity response.
 Readiness includes a USB-mounted, awake HID destination and periodic valid
 replies. A serial write does not establish receipt by the USB host.
 

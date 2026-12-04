@@ -51,6 +51,7 @@ struct Resolution
 {
     const Device *device{};
     bool ambiguous{};
+    std::string_view enrolledLink{};
 };
 
 Resolution resolve(const Selector &selector,
