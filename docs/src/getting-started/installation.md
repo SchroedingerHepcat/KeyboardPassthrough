@@ -18,7 +18,7 @@ The installer leaves an existing `/etc/keypass/keypass.toml` untouched. Complete
 [device setup](first-run.md), then enable the service. The default config
 doesn't enroll any hardware.
 
-Upgrade using the same installation command with the new package. Check
+Upgrade using the same installation command with the new package. An active service is restarted after package installation. Check
 `keypass status` after restarting. Run `bash scripts/uninstall.sh` to stop and
 remove the package on Arch or Manjaro. It retains local TOML and udev rules.
 Remove those manually after backing them up if a full purge is intended.

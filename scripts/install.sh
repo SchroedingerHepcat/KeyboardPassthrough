@@ -40,7 +40,9 @@ if [[ ! -f $package ]]; then
     usage >&2
     exit 2
 fi
-sudo pacman -U --needed -- "$package"
+restart=false
+if systemctl is-active --quiet keypass.service; then restart=true; fi
+sudo pacman -U -- "$package"
 sudo systemd-sysusers
 sudo install -d -m 0755 /etc/keypass
 if [[ ! -e /etc/keypass/keypass.toml && ! -L /etc/keypass/keypass.toml ]]; then
@@ -52,4 +54,5 @@ sudo modprobe usbserial
 sudo modprobe cdc_acm
 sudo udevadm control --reload
 sudo udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput
+if "$restart"; then sudo systemctl restart keypass.service; fi
 if "$enable"; then sudo systemctl enable --now keypass.service; fi
