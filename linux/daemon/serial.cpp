@@ -48,6 +48,8 @@ void Serial::close(std::string reason, Clock::time_point now)
     firmware_.clear();
     count_ = head_ = offset_ = 0;
     reply_.reset();
+    releaseDeadline_.reset();
+    releaseProbe_ = false;
     decoder_ = {};
     error_ = std::move(reason);
     retry_ = now + backoff_;
@@ -174,64 +176,18 @@ bool Serial::submit(const wire::Report &report)
 
 bool Serial::release() { return ready_ && enqueue({wire::Type::Release}); }
 
-void Serial::finishRemote()
+void Serial::finishRemote(Clock::time_point now)
 {
-    if (!ready_)
+    if (!ready_ || releaseDeadline_)
     {
         return;
     }
-    const auto deadline = Clock::now() + 150ms;
     if (!release())
     {
-        close("serial release queue full", Clock::now());
+        close("serial release queue full", now);
         return;
     }
-
-    // Finish any outstanding heartbeat before assigning the reply slot.
-    // A Ping behind Release confirms the Pico processed both in UART order.
-    waitForReply(deadline);
-    if (ready_ && Clock::now() < deadline)
-    {
-        replySequence_ = sequence_;
-        if (enqueue({wire::Type::Ping}))
-        {
-            reply_ = wire::Type::Status;
-            deadline_ = deadline;
-            waitForReply(deadline);
-            return;
-        }
-    }
-    if (ready_)
-    {
-        close("could not confirm Pico key release", Clock::now());
-    }
-}
-
-void Serial::waitForReply(Clock::time_point deadline)
-{
-    while (ready_ && reply_)
-    {
-        const auto remaining = deadline - Clock::now();
-        if (remaining <= Clock::duration::zero())
-        {
-            close("Pico key release confirmation timed out", Clock::now());
-            return;
-        }
-        pollfd watched{fd(), events(), 0};
-        const int result = poll(
-            &watched, 1,
-            std::chrono::ceil<std::chrono::milliseconds>(remaining).count());
-        if (result < 0)
-        {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            close("poll failed during Pico key release", Clock::now());
-            return;
-        }
-        service(watched.revents, Clock::now());
-    }
+    releaseDeadline_ = now + 150ms;
 }
 
 short Serial::events() const
@@ -243,6 +199,11 @@ void Serial::service(short events, Clock::time_point now)
 {
     if (!port_)
     {
+        return;
+    }
+    if (releaseDeadline_ && now >= *releaseDeadline_)
+    {
+        close("Pico key release confirmation timed out", now);
         return;
     }
     if (events & (POLLERR | POLLHUP | POLLNVAL))
@@ -260,7 +221,7 @@ void Serial::service(short events, Clock::time_point now)
     }
     // Only the handshake and heartbeat expect replies. HID reports share
     // their sequence space but flow without a round trip per key event.
-    if (ready_ && !reply_ && now >= heartbeat_)
+    if (ready_ && !reply_ && (releaseDeadline_ || now >= heartbeat_))
     {
         replySequence_ = sequence_;
         if (!enqueue({wire::Type::Ping}))
@@ -269,7 +230,8 @@ void Serial::service(short events, Clock::time_point now)
             return;
         }
         reply_ = wire::Type::Status;
-        deadline_ = now + 350ms;
+        releaseProbe_ = releaseDeadline_.has_value();
+        deadline_ = releaseDeadline_.value_or(now + 350ms);
     }
     if (port_ && count_)
     {
@@ -374,12 +336,20 @@ void Serial::receive(const wire::Frame &frame, Clock::time_point now)
     backoff_ = 100ms;
     ready_ = true;
     heartbeat_ = now + 100ms;
+    // A Status reply to the Ping queued behind Release is the UART fence.
+    // TinyUSB may still have reports queued when the Pico replies.
+    if (releaseProbe_)
+    {
+        releaseDeadline_.reset();
+        releaseProbe_ = false;
+    }
     reply_.reset();
 }
 
 Json Serial::status() const
 {
     return {{"ready", ready_},
+            {"release_pending", releaseDeadline_.has_value()},
             {"open", bool(port_)},
             {"firmware", firmware_},
             {"protocol", ready_ ? Json(wire::version) : Json(nullptr)},

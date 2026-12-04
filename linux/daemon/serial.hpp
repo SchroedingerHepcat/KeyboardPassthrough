@@ -19,7 +19,8 @@ class Serial
     bool release();
     // Confirm that the Pico has accepted the release into its HID queue.
     // On failure, close the link and let the Pico watchdog clear the state.
-    void finishRemote();
+    void finishRemote(Clock::time_point now);
+    auto releaseDeadline() const { return releaseDeadline_; }
     bool ready() const { return ready_; }
     int fd() const { return port_.get(); }
     short events() const;
@@ -27,7 +28,6 @@ class Serial
     std::string version() const { return firmware_; }
 
   private:
-    void waitForReply(Clock::time_point deadline);
     bool enqueue(wire::Frame frame);
     void read(Clock::time_point now);
     void write(Clock::time_point now);
@@ -42,6 +42,8 @@ class Serial
     std::size_t head_{}, count_{}, offset_{};
     std::uint8_t sequence_{};
     std::optional<wire::Type> reply_;
+    std::optional<Clock::time_point> releaseDeadline_;
+    bool releaseProbe_{};
     std::uint8_t replySequence_{};
     Clock::time_point retry_{}, deadline_{}, heartbeat_{};
     std::chrono::milliseconds backoff_{100};

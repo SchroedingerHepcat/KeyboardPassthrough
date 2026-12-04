@@ -358,20 +358,18 @@ TEST(Serial, ConfirmsReleaseBeforeClosingForReload)
 
     // Leave a heartbeat in flight before requesting a release.
     service(serial, start + 102ms);
-    std::jthread responder(
-        [&](std::stop_token stop)
-        {
-            while (!stop.stop_requested())
-            {
-                pico.receive(6);
-                std::this_thread::sleep_for(1ms);
-            }
-        });
-    serial.finishRemote();
+    serial.finishRemote(start + 103ms);
+    ASSERT_TRUE(serial.releaseDeadline());
+    service(serial, start + 104ms);
+    pico.receive(6);
+    service(serial, start + 105ms);
+    EXPECT_TRUE(serial.releaseDeadline())
+        << "ordinary heartbeat does not confirm Release";
+    pico.receive(7);
+    service(serial, start + 106ms);
+    EXPECT_FALSE(serial.releaseDeadline());
     EXPECT_TRUE(serial.ready()) << serial.status();
-    serial.close("configuration reloaded", Clock::now());
-    responder.request_stop();
-    responder.join();
+    serial.close("configuration reloaded", start + 107ms);
     EXPECT_EQ(pico.endpoint.nextReport(), wire::Report{});
 }
 
@@ -391,8 +389,11 @@ TEST(Serial, BoundedReleaseFallsBackToPicoTimeoutOnSilence)
     pico.endpoint.reportSubmitted();
 
     const auto start = Clock::now();
-    serial.finishRemote();
-    EXPECT_LT(Clock::now() - start, 500ms);
+    serial.finishRemote(start);
+    ASSERT_EQ(serial.releaseDeadline(), start + 150ms);
+    service(serial, start + 149ms);
+    EXPECT_TRUE(serial.ready());
+    service(serial, start + 150ms);
     EXPECT_FALSE(serial.ready());
     EXPECT_EQ(serial.fd(), -1);
     pico.endpoint.tick(5 + wire::timeoutMs, true);
