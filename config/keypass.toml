@@ -1,0 +1,11 @@
+# Empty selectors are safe: KeyPass starts LOCAL and grabs nothing.
+# Add a [[keyboards]] table per selected event interface. Obtain each link
+# from keypass devices. Use an existing by-path link if by-id is absent.
+
+[serial]
+baud = 115200
+# Run keypass serial list and enroll an explicit stable link.
+
+[shortcuts]
+local = "KEY_LEFTCTRL+KEY_LEFTALT+KEY_F12"
+toggle = "KEY_LEFTCTRL+KEY_LEFTALT+KEY_F11"
