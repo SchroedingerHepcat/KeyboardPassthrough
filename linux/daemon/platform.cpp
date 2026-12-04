@@ -68,6 +68,8 @@ bool Selector::matches(const Device &device) const
            equal(physicalPath, device.physicalPath) && equal(port, device.port);
 }
 
+// Multiple matches invalidate enrollment for this scan. Using the first
+// match would let enumeration order choose a different physical device.
 Resolution resolve(const Selector &selector, const std::vector<Device> &devices)
 {
     Resolution result;
