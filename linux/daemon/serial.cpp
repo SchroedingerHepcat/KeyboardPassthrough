@@ -172,6 +172,66 @@ bool Serial::submit(const wire::Report &report)
 
 bool Serial::release() { return ready_ && enqueue({wire::Type::Release}); }
 
+void Serial::finishRemote()
+{
+    if (!ready_)
+    {
+        return;
+    }
+    const auto deadline = Clock::now() + 150ms;
+    if (!release())
+    {
+        close("serial release queue full", Clock::now());
+        return;
+    }
+
+    // Finish any outstanding heartbeat before assigning the reply slot.
+    // A Ping behind Release confirms the Pico processed both in UART order.
+    waitForReply(deadline);
+    if (ready_ && Clock::now() < deadline)
+    {
+        replySequence_ = sequence_;
+        if (enqueue({wire::Type::Ping}))
+        {
+            reply_ = wire::Type::Status;
+            deadline_ = deadline;
+            waitForReply(deadline);
+            return;
+        }
+    }
+    if (ready_)
+    {
+        close("could not confirm Pico key release", Clock::now());
+    }
+}
+
+void Serial::waitForReply(Clock::time_point deadline)
+{
+    while (ready_ && reply_)
+    {
+        const auto remaining = deadline - Clock::now();
+        if (remaining <= Clock::duration::zero())
+        {
+            close("Pico key release confirmation timed out", Clock::now());
+            return;
+        }
+        pollfd watched{fd(), events(), 0};
+        const int result = poll(
+            &watched, 1,
+            std::chrono::ceil<std::chrono::milliseconds>(remaining).count());
+        if (result < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            close("poll failed during Pico key release", Clock::now());
+            return;
+        }
+        service(watched.revents, Clock::now());
+    }
+}
+
 short Serial::events() const
 {
     return static_cast<short>(POLLIN | (count_ ? POLLOUT : 0));

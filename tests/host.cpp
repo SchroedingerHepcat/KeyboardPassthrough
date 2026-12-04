@@ -224,6 +224,65 @@ TEST(Serial, ReopensAnAdapterWhenTheSamePicoLaterBecomesReady)
     EXPECT_TRUE(serial.ready()) << serial.status();
 }
 
+TEST(Serial, ConfirmsReleaseBeforeClosingForReload)
+{
+    Serial serial;
+    SimulatedPico pico;
+    const auto start = Clock::now();
+    handshake(serial, pico, start);
+    ASSERT_TRUE(serial.ready()) << serial.status();
+    pico.endpoint.reportSubmitted();
+
+    const wire::Report held{2, 0, 4};
+    ASSERT_TRUE(serial.submit(held));
+    service(serial, start + 5ms);
+    pico.receive(5);
+    ASSERT_EQ(pico.endpoint.nextReport(), held);
+    pico.endpoint.reportSubmitted();
+
+    // Leave a heartbeat in flight before requesting a release.
+    service(serial, start + 102ms);
+    std::jthread responder(
+        [&](std::stop_token stop)
+        {
+            while (!stop.stop_requested())
+            {
+                pico.receive(6);
+                std::this_thread::sleep_for(1ms);
+            }
+        });
+    serial.finishRemote();
+    EXPECT_TRUE(serial.ready()) << serial.status();
+    serial.close("configuration reloaded", Clock::now());
+    responder.request_stop();
+    responder.join();
+    EXPECT_EQ(pico.endpoint.nextReport(), wire::Report{});
+}
+
+TEST(Serial, BoundedReleaseFallsBackToPicoTimeoutOnSilence)
+{
+    Serial serial;
+    SimulatedPico pico;
+    handshake(serial, pico, Clock::now());
+    ASSERT_TRUE(serial.ready()) << serial.status();
+    pico.endpoint.reportSubmitted();
+
+    const wire::Report held{2, 0, 4};
+    ASSERT_TRUE(serial.submit(held));
+    service(serial, Clock::now());
+    pico.receive(5);
+    ASSERT_EQ(pico.endpoint.nextReport(), held);
+    pico.endpoint.reportSubmitted();
+
+    const auto start = Clock::now();
+    serial.finishRemote();
+    EXPECT_LT(Clock::now() - start, 500ms);
+    EXPECT_FALSE(serial.ready());
+    EXPECT_EQ(serial.fd(), -1);
+    pico.endpoint.tick(5 + wire::timeoutMs, true);
+    EXPECT_EQ(pico.endpoint.nextReport(), wire::Report{});
+}
+
 class DaemonFixture : public testing::Test
 {
   protected:
