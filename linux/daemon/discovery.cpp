@@ -18,7 +18,8 @@ Discovery::Discovery() : signal_(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC))
 }
 
 // Reconcile inventories rather than applying individual hotplug events.
-// A pending scan can absorb repeated notifications because it reads fresh state.
+// A pending scan can absorb repeated notifications because it reads fresh
+// state.
 void Discovery::request()
 {
     {
