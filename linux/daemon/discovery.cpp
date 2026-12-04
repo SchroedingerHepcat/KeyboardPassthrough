@@ -8,6 +8,10 @@
 
 namespace keypass::host
 {
+#ifdef KEYPASS_TEST_PTY_DISCOVERY
+void discoverFixturePty(std::vector<Device> &adapters);
+#endif
+
 Discovery::Discovery() : signal_(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC))
 {
     if (!signal_)
@@ -66,6 +70,9 @@ void Discovery::work(std::stop_token stop)
             }
             Inventory next{enumerate(udev.get(), "input"),
                            enumerate(udev.get(), "tty")};
+#ifdef KEYPASS_TEST_PTY_DISCOVERY
+            discoverFixturePty(next.adapters);
+#endif
             std::lock_guard lock(mutex_);
             pending_ = std::move(next);
         }

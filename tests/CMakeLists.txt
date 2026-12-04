@@ -14,15 +14,14 @@ if(KEYPASS_LINUX)
     set_tests_properties(host.serial-ipc PROPERTIES TIMEOUT 20)
 endif()
 
-option(KEYPASS_DEVICE_TESTS "Enable isolated Linux uinput tests (requires root and udev)" OFF)
 if(KEYPASS_DEVICE_TESTS AND KEYPASS_LINUX)
     add_executable(keypass_input_tests input.cpp)
     target_link_libraries(keypass_input_tests PRIVATE keypass_platform
-        keypass_client GTest::gmock_main)
-    add_dependencies(keypass_input_tests keypassd)
+        keypass_client GTest::gmock_main util)
+    add_dependencies(keypass_input_tests keypassd_input_fixture)
     add_test(NAME host.virtual-input
         COMMAND bash "${PROJECT_SOURCE_DIR}/scripts/test-virtual-input.sh"
-        "$<TARGET_FILE:keypass_input_tests>" "$<TARGET_FILE:keypassd>")
+        "$<TARGET_FILE:keypass_input_tests>" "$<TARGET_FILE:keypassd_input_fixture>")
     set_tests_properties(host.virtual-input PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
 endif()
 

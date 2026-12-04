@@ -51,3 +51,13 @@ if(KEYPASS_PYTHON)
         set_tests_properties(host.cli-python PROPERTIES TIMEOUT 10)
     endif()
 endif()
+
+option(KEYPASS_DEVICE_TESTS "Enable isolated Linux uinput tests (requires root and udev)" OFF)
+if(BUILD_TESTING AND KEYPASS_DEVICE_TESTS)
+    # The fixture swaps adapter discovery only. Production keypassd never
+    # receives the PTY injection hook or installs this alternate executable.
+    add_executable(keypassd_input_fixture daemon/main.cpp daemon/discovery.cpp
+        ../tests/pty_discovery.cpp)
+    target_compile_definitions(keypassd_input_fixture PRIVATE KEYPASS_TEST_PTY_DISCOVERY)
+    target_link_libraries(keypassd_input_fixture PRIVATE keypass_platform PkgConfig::SYSTEMD)
+endif()

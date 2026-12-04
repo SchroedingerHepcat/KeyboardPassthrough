@@ -75,7 +75,7 @@ jobs:
           fi
       - name: Run the isolated virtual input test
         if: steps.input.outputs.available == 'true'
-        run: sudo bash scripts/test-virtual-input.sh "$PWD/build/debug/tests/keypass_input_tests" "$PWD/build/debug/linux/keypassd"
+        run: sudo bash scripts/test-virtual-input.sh "$PWD/build/debug/tests/keypass_input_tests" "$PWD/build/debug/linux/keypassd_input_fixture"
   pico:
     name: RP2040 firmware
     runs-on: ubuntu-24.04
