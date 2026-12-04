@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
+include("${CMAKE_CURRENT_LIST_DIR}/usb-identity.cmake")
 
 if(NOT DEFINED PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
     set(PICO_SDK_PATH "$ENV{PICO_SDK_PATH}")
@@ -20,6 +21,8 @@ add_executable(keypass-pico src/main.cpp src/usb.cpp
     ../common/src/protocol.cpp ../common/src/endpoint.cpp)
 target_include_directories(keypass-pico PRIVATE include ../common/include)
 target_compile_definitions(keypass-pico PRIVATE
+    KEYPASS_USB_VID=${KEYPASS_USB_VID}
+    KEYPASS_USB_PID=${KEYPASS_USB_PID}
     KEYPASS_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     KEYPASS_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     KEYPASS_VERSION_PATCH=${PROJECT_VERSION_PATCH}

@@ -81,17 +81,27 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - run: |
+      - env:
+          KEYPASS_USB_VID: ${{ vars.KEYPASS_USB_VID }}
+          KEYPASS_USB_PID: ${{ vars.KEYPASS_USB_PID }}
+        run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
           git clone --branch 2.1.1 --depth 1 https://github.com/raspberrypi/pico-sdk.git "$RUNNER_TEMP/pico-sdk"
           test "$(git -C "$RUNNER_TEMP/pico-sdk" rev-parse HEAD)" = bddd20f928ce76142793bef434d4f75f4af6e433
           git -C "$RUNNER_TEMP/pico-sdk" submodule update --init --depth 1 lib/tinyusb
-          PICO_SDK_PATH="$RUNNER_TEMP/pico-sdk" bash scripts/build-pico.sh
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            : "${KEYPASS_USB_VID:?Configure the assigned KEYPASS_USB_VID repository variable}"
+            : "${KEYPASS_USB_PID:?Configure the assigned KEYPASS_USB_PID repository variable}"
+            identity=(-DKEYPASS_USB_DEVELOPMENT=OFF "-DKEYPASS_USB_VID=$KEYPASS_USB_VID" "-DKEYPASS_USB_PID=$KEYPASS_USB_PID")
+          else
+            identity=(-DKEYPASS_USB_DEVELOPMENT=ON)
+          fi
+          PICO_SDK_PATH="$RUNNER_TEMP/pico-sdk" bash scripts/build-pico.sh "${identity[@]}"
           bash scripts/check-firmware.sh build/pico/keypass-pico
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: keypass-pico
+          name: ${{ github.ref_type == 'tag' && 'keypass-pico' || 'keypass-pico-development' }}
           path: |
             build/pico/keypass-pico.elf
             build/pico/keypass-pico.bin

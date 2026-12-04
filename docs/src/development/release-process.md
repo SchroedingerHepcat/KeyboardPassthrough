@@ -14,3 +14,8 @@ The release workflow validates ancestry and version, rebuilds and runs
 tests, and assembles the Arch package, firmware UF2, source and SHA-256
 checksums. Review the published artifacts and release notes. GitHub Pages
 builds independently when `master` changes.
+
+Before tagging a release, set the GitHub Actions repository variables
+`KEYPASS_USB_VID` and `KEYPASS_USB_PID` to the USB identity assigned to KeyPass.
+The firmware job rejects missing values and the TinyUSB example vendor ID.
+Branch and pull request firmware artifacts are labeled development builds.

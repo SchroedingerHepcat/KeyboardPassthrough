@@ -3,8 +3,6 @@
 
 namespace
 {
-// TinyUSB example IDs for development firmware. Obtain a project-assigned
-// VID/PID before distributing production hardware.
 constexpr tusb_desc_device_t device{.bLength = sizeof(tusb_desc_device_t),
                                     .bDescriptorType = TUSB_DESC_DEVICE,
                                     .bcdUSB = 0x0200,
@@ -12,8 +10,8 @@ constexpr tusb_desc_device_t device{.bLength = sizeof(tusb_desc_device_t),
                                     .bDeviceSubClass = 0,
                                     .bDeviceProtocol = 0,
                                     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
-                                    .idVendor = 0xcafe,
-                                    .idProduct = 0x4011,
+                                    .idVendor = KEYPASS_USB_VID,
+                                    .idProduct = KEYPASS_USB_PID,
                                     .bcdDevice = 0x0001,
                                     .iManufacturer = 1,
                                     .iProduct = 2,
