@@ -81,6 +81,8 @@ std::optional<Frame> Decoder::push(std::uint8_t byte)
             }
             ++errors_;
         }
+        // A corrupt length may have pulled the next frame into this buffer.
+        // Slide one byte and check again instead of throwing it away.
         std::move(bytes_.begin() + 1, bytes_.begin() + used_, bytes_.begin());
         --used_;
     }
