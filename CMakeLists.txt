@@ -9,7 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_compile_options(-Wall -Wextra -Wpedantic)
 
-option(KEYPASS_LINUX "Build Linux daemon and control APIs" OFF)
+option(KEYPASS_LINUX "Build Linux daemon and control APIs" ON)
 option(KEYPASS_PYTHON "Build the pybind11 module" ON)
 option(KEYPASS_SANITIZE "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 if(KEYPASS_SANITIZE)
