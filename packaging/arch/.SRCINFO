@@ -1,0 +1,22 @@
+pkgbase = keypass
+	pkgdesc = Route selected Linux keyboards locally or through an RP2040 HID keyboard
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/SchroedingerHepcat/KeyboardPassthrough
+	arch = x86_64
+	license = MIT
+	checkdepends = gtest
+	makedepends = cmake
+	makedepends = git
+	makedepends = ninja
+	makedepends = pybind11
+	depends = gcc-libs
+	depends = glibc
+	depends = libevdev
+	depends = python
+	depends = systemd-libs
+	depends = tomlplusplus
+	source = KeyPass::git+https://github.com/SchroedingerHepcat/KeyboardPassthrough.git#tag=v0.1.0
+	sha256sums = SKIP
+
+pkgname = keypass

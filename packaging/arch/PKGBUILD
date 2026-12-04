@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Maintainer: KeyPass contributors
+# makepkg reads the metadata variables and supplies srcdir and pkgdir.
+# shellcheck disable=SC2034,SC2154
+pkgname=keypass
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Route selected Linux keyboards locally or through an RP2040 HID keyboard'
+arch=('x86_64')
+url='https://github.com/SchroedingerHepcat/KeyboardPassthrough'
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libevdev' 'python' 'systemd-libs' 'tomlplusplus')
+makedepends=('cmake' 'git' 'ninja' 'pybind11')
+checkdepends=('gtest')
+_sourceurl=${KEYPASS_SOURCE_URL:-$url.git}
+if [[ $_sourceurl == /* ]]; then _sourceurl="file://$_sourceurl"; fi
+source=("KeyPass::git+$_sourceurl#${KEYPASS_SOURCE_REF:-tag=v$pkgver}")
+# makepkg verifies extraction of the requested Git revision. Release CI sets
+# KEYPASS_SOURCE_REF to the exact tested commit from the verified release tag.
+sha256sums=('SKIP')
+
+build() {
+    local site
+    site=$(python -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+    cmake -S "$srcdir/KeyPass" -B "$srcdir/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_DOCDIR=share/doc/keypass \
+        -DKEYPASS_PYTHON_DIR="$site"
+    cmake --build "$srcdir/build"
+}
+
+check() {
+    ctest --test-dir "$srcdir/build" --output-on-failure
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}
