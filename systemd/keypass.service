@@ -1,0 +1,33 @@
+[Unit]
+Description=KeyPass keyboard redirection
+After=systemd-udevd.service systemd-modules-load.service
+
+[Service]
+Type=notify
+User=keypass
+Group=keypass
+SupplementaryGroups=keypass-devices
+RuntimeDirectory=keypass
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/keypassd
+Restart=on-failure
+RestartSec=250ms
+WatchdogSec=2s
+TimeoutStopSec=2s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+DevicePolicy=closed
+DeviceAllow=/dev/uinput rw
+DeviceAllow=char-input r
+DeviceAllow=char-ttyUSB rw
+DeviceAllow=char-ttyACM rw
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,4 @@
+# This grants only the daemon device group access to the virtual input node.
+SUBSYSTEM=="misc", KERNEL=="uinput", GROUP="keypass-devices", MODE="0660"
+# Opt individual input interfaces and serial adapters in using local rules.
+# See the KeyPass device-selection and UART setup documentation.

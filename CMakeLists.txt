@@ -33,3 +33,18 @@ if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
 
+if(KEYPASS_LINUX)
+    set(KEYPASS_SYSTEMD_DIR "${CMAKE_INSTALL_LIBDIR}/systemd/system"
+        CACHE PATH "systemd service destination")
+    set(KEYPASS_UDEV_DIR "${CMAKE_INSTALL_LIBDIR}/udev/rules.d"
+        CACHE PATH "udev rules destination")
+    install(FILES systemd/keypass.service DESTINATION ${KEYPASS_SYSTEMD_DIR})
+    install(FILES systemd/sysusers.conf DESTINATION ${CMAKE_INSTALL_LIBDIR}/sysusers.d
+        RENAME keypass.conf)
+    install(FILES systemd/modules-load.conf DESTINATION
+        ${CMAKE_INSTALL_LIBDIR}/modules-load.d RENAME keypass.conf)
+    install(FILES udev/70-keypass.rules DESTINATION ${KEYPASS_UDEV_DIR})
+    install(FILES config/keypass.toml README.md CHANGELOG.md
+        DESTINATION ${CMAKE_INSTALL_DOCDIR})
+    install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/keypass)
+endif()
