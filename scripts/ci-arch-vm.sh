@@ -79,4 +79,6 @@ if [[ -w /dev/kvm ]]; then accelerator=kvm; fi
 stage=console
 timeout 240 qemu-system-x86_64 -accel "$accelerator" -m 1536 -smp 2 -display none -monitor none -serial stdio -no-reboot -nic none -kernel "$work/vmlinuz" -initrd "$work/initramfs" -drive "file=$work/disk.ext4,format=raw,if=virtio" -append 'root=/dev/vda rw console=ttyS0 systemd.journald.forward_to_console=0' |
     tee "$work/console.log"
-grep -Eq '^KEYPASS_VM_RESULT=PASS[[:space:]]*$' "$work/console.log"
+debugfs -R "cat /var/log/keypass-ci.log" "$work/disk.ext4" 2>/dev/null | tee -a "$work/console.log"
+result=$(debugfs -R "cat /var/log/keypass-ci.result" "$work/disk.ext4" 2>/dev/null)
+[[ $result == PASS ]]
