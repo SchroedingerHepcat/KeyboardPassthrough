@@ -14,7 +14,7 @@ set -euo pipefail
 uid=$1
 commit=$2
 pacman -Syu --noconfirm --needed git cmake ninja libevdev systemd-libs \
-    tomlplusplus gtest pybind11 python namcap
+    tomlplusplus nlohmann-json gtest pybind11 python namcap
 useradd --create-home --uid "$uid" builder
 git -c safe.directory=/checkout clone --no-local /checkout /home/builder/KeyPass
 chown -R builder:builder /home/builder/KeyPass

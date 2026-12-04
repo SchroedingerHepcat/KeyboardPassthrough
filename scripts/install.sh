@@ -33,7 +33,7 @@ command -v pacman >/dev/null
 command -v sudo >/dev/null
 if "$dependencies"; then
     sudo pacman -S --needed base-devel git cmake ninja libevdev systemd-libs \
-        python pybind11 tomlplusplus gtest
+        python pybind11 tomlplusplus nlohmann-json gtest
 fi
 if [[ -z $package && $dependencies == true ]]; then exit 0; fi
 if [[ ! -f $package ]]; then

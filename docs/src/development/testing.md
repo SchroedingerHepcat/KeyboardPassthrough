@@ -1,9 +1,9 @@
 # Testing
 
 Linux build dependencies include a C++20 compiler, CMake 3.22+, Ninja,
-pkg-config, libevdev, libudev, libsystemd, toml++, Python development headers,
+pkg-config, libevdev, libudev, libsystemd, nlohmann-json, toml++, Python development headers,
 pybind11, and GoogleTest/GoogleMock. Debian-family package names include
-`libevdev-dev`, `libudev-dev`, `libsystemd-dev`, `libtomlplusplus-dev`,
+`libevdev-dev`, `libudev-dev`, `libsystemd-dev`, `libtomlplusplus-dev`, `nlohmann-json3-dev`,
 `python3-dev`, `pybind11-dev`, `libgtest-dev`, and `libgmock-dev`.
 
 ```bash
