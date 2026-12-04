@@ -180,12 +180,41 @@ void service(Serial &serial, Clock::time_point now)
     serial.service(watched.revents, now);
 }
 
+bool eventually(const auto &attempt)
+{
+    const auto deadline = Clock::now() + 250ms;
+    do
+    {
+        if (attempt())
+        {
+            return true;
+        }
+        std::this_thread::sleep_for(1ms);
+    } while (Clock::now() < deadline);
+    return false;
+}
+
+bool receiveReport(SimulatedPico &pico, unsigned now)
+{
+    return eventually(
+        [&]
+        {
+            pico.receive(now);
+            return pico.endpoint.nextReport().has_value();
+        });
+}
+
 void handshake(Serial &serial, SimulatedPico &pico, Clock::time_point start)
 {
     serial.refresh({&pico.device, false}, 115200, start);
     service(serial, start);
-    pico.receive(0);
-    service(serial, start + 1ms);
+    EXPECT_TRUE(eventually(
+        [&]
+        {
+            pico.receive(0);
+            service(serial, start + 1ms);
+            return serial.ready() || serial.fd() < 0;
+        }));
 }
 
 TEST(Serial, IgnoresUnrelatedAliasesButRevalidatesTheEnrolledLink)
@@ -262,9 +291,10 @@ TEST(Serial, NegotiatesSendsOrderedStatesAndRecoversOnNewEndpoint)
     ASSERT_TRUE(serial.submit(press));
     ASSERT_TRUE(serial.release());
     service(serial, start + 5ms);
-    first.receive(5);
+    ASSERT_TRUE(receiveReport(first, 5));
     EXPECT_EQ(first.endpoint.nextReport(), press);
     first.endpoint.reportSubmitted();
+    ASSERT_TRUE(receiveReport(first, 5));
     EXPECT_EQ(first.endpoint.nextReport(), wire::Report{});
     first.disconnect();
     service(serial, start + 6ms);
@@ -352,26 +382,30 @@ TEST(Serial, ConfirmsReleaseBeforeClosingForReload)
     const wire::Report held{2, 0, 4};
     ASSERT_TRUE(serial.submit(held));
     service(serial, start + 5ms);
-    pico.receive(5);
+    ASSERT_TRUE(receiveReport(pico, 5));
     ASSERT_EQ(pico.endpoint.nextReport(), held);
     pico.endpoint.reportSubmitted();
 
     // Leave a heartbeat in flight before requesting a release.
     service(serial, start + 102ms);
-    std::jthread responder(
-        [&](std::stop_token stop)
+    serial.finishRemote(start + 103ms);
+    ASSERT_TRUE(serial.releaseDeadline());
+    service(serial, start + 104ms);
+    ASSERT_TRUE(receiveReport(pico, 6));
+    ASSERT_EQ(pico.endpoint.nextReport(), wire::Report{});
+    // Consume the old heartbeat reply before allowing the simulator to
+    // respond to the new Ping. It cannot stand in for the release fence.
+    EXPECT_TRUE(serial.releaseDeadline());
+    ASSERT_TRUE(eventually(
+        [&]
         {
-            while (!stop.stop_requested())
-            {
-                pico.receive(6);
-                std::this_thread::sleep_for(1ms);
-            }
-        });
-    serial.finishRemote();
+            service(serial, start + 105ms);
+            const auto stillPending = serial.releaseDeadline().has_value();
+            pico.receive(7);
+            return !stillPending;
+        }));
     EXPECT_TRUE(serial.ready()) << serial.status();
-    serial.close("configuration reloaded", Clock::now());
-    responder.request_stop();
-    responder.join();
+    serial.close("configuration reloaded", start + 107ms);
     EXPECT_EQ(pico.endpoint.nextReport(), wire::Report{});
 }
 
@@ -386,13 +420,16 @@ TEST(Serial, BoundedReleaseFallsBackToPicoTimeoutOnSilence)
     const wire::Report held{2, 0, 4};
     ASSERT_TRUE(serial.submit(held));
     service(serial, Clock::now());
-    pico.receive(5);
+    ASSERT_TRUE(receiveReport(pico, 5));
     ASSERT_EQ(pico.endpoint.nextReport(), held);
     pico.endpoint.reportSubmitted();
 
     const auto start = Clock::now();
-    serial.finishRemote();
-    EXPECT_LT(Clock::now() - start, 500ms);
+    serial.finishRemote(start);
+    ASSERT_EQ(serial.releaseDeadline(), start + 150ms);
+    service(serial, start + 149ms);
+    EXPECT_TRUE(serial.ready());
+    service(serial, start + 150ms);
     EXPECT_FALSE(serial.ready());
     EXPECT_EQ(serial.fd(), -1);
     pico.endpoint.tick(5 + wire::timeoutMs, true);

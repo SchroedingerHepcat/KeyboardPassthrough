@@ -10,11 +10,13 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <gtest/gtest.h>
 #include <libevdev/libevdev-uinput.h>
 #include <libevdev/libevdev.h>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <pty.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
@@ -173,6 +175,7 @@ class SimulatedPico
         worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
     }
 
+    void pauseReplies() { pauseReplies_ = true; }
     void disconnect() { connected_ = false; }
     unsigned releases() const { return releases_; }
     void acceptUsb(bool ready) { acceptingUsb_ = ready; }
@@ -214,6 +217,10 @@ class SimulatedPico
                         if (const auto reply =
                                 endpoint.receive(*frame, now, true))
                         {
+                            if (pauseReplies_)
+                            {
+                                continue;
+                            }
                             const auto packet = encode(*reply);
                             ASSERT_EQ(write(master_.get(), packet.bytes.data(),
                                             packet.size),
@@ -246,6 +253,7 @@ class SimulatedPico
     }
 
     Fd master_;
+    std::atomic_bool pauseReplies_{};
     std::atomic_bool connected_{true};
     std::atomic_uint releases_{};
     std::atomic_bool acceptingUsb_{true};
@@ -501,5 +509,25 @@ TEST(InputIntegration, RoutesRemoteReportsAndRecoversFromDisconnect)
     first.send(KEY_A, 1);
     ASSERT_TRUE(until([&] { return readKey(output, KEY_A, 1); }));
     first.send(KEY_A, 0);
+    ASSERT_TRUE(until([&] { return readKey(output, KEY_A, 0); }));
+    ASSERT_TRUE(until(ready, 4s));
+    client.setMode(Mode::Remote);
+    replacement.pauseReplies();
+    auto goLocal =
+        std::async(std::launch::async, [&] { client.setMode(Mode::Local); });
+    ASSERT_TRUE(until(
+        [&]
+        {
+            return keypass::host::Json::parse(client.serialStatus())
+                .at("release_pending")
+                .get<bool>();
+        },
+        140ms));
+    second.send(KEY_B, 1);
+    ASSERT_TRUE(until([&] { return readKey(output, KEY_B, 1); }, 100ms));
+    EXPECT_EQ(goLocal.wait_for(0ms), std::future_status::timeout)
+        << "LOCAL input must be delivered before UART confirmation times out";
+    second.send(KEY_B, 0);
+    EXPECT_NO_THROW(goLocal.get());
 }
 } // namespace

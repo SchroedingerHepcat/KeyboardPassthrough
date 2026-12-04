@@ -134,6 +134,7 @@ struct Peer
 {
     Fd fd;
     Clock::time_point timeout;
+    std::optional<std::string> releaseReply;
 };
 
 class Daemon
@@ -175,7 +176,9 @@ class Daemon
     void emit(unsigned key, int value);
     void switchMode(Mode target);
     void reload();
+    void applyReload();
     std::string command(std::string_view request);
+    int poll(pollfd *fds, nfds_t count, int timeout) const;
     void acceptPeer();
     void serve(Peer &peer);
     Json status() const;
@@ -183,6 +186,7 @@ class Daemon
 
     std::string configPath_;
     Config config_;
+    std::optional<Config> nextConfig_;
     Fd signals_;
     Listener listener_;
     std::unique_ptr<udev, decltype(&udev_unref)> udev_{udev_new(), udev_unref};
@@ -199,6 +203,7 @@ class Daemon
     wire::Report previous_{};
     std::string inputError_;
     bool dirty_ = true;
+    bool stopping_ = false;
 #ifdef KEYPASS_TIMING
     std::uint64_t localSamples_{}, localSumNs_{}, localMaxNs_{};
 #endif
@@ -316,6 +321,10 @@ void Daemon::switchMode(Mode target)
     }
     if (target == Mode::Remote)
     {
+        if (serial_.releaseDeadline() || nextConfig_ || stopping_)
+        {
+            throw std::runtime_error("remote handoff or shutdown in progress");
+        }
         if (!serial_.ready() || grabs_.empty() ||
             grabs_.size() != config_.keyboards.size() || !inputError_.empty())
         {
@@ -332,7 +341,7 @@ void Daemon::switchMode(Mode target)
     }
     if (target == Mode::Local)
     {
-        serial_.finishRemote();
+        serial_.finishRemote(Clock::now());
     }
     else if (!serial_.release() && serial_.ready())
     {
@@ -464,7 +473,8 @@ void Daemon::route(Grab &grab, const input_event &event)
                 ? Mode::Local
                 : Mode::Remote;
         if (target == Mode::Local ||
-            (serial_.ready() && inputError_.empty() && !grabs_.empty() &&
+            (!serial_.releaseDeadline() && !nextConfig_ && !stopping_ &&
+             serial_.ready() && inputError_.empty() && !grabs_.empty() &&
              grabs_.size() == config_.keyboards.size()))
         {
             switchMode(target);
@@ -541,14 +551,27 @@ void Daemon::processInputs(const std::vector<pollfd> &watched)
 
 void Daemon::reload()
 {
-    auto next = loadConfig(configPath_);
+    if (nextConfig_)
+    {
+        throw std::runtime_error("configuration reload already pending");
+    }
+    nextConfig_ = loadConfig(configPath_);
     switchMode(Mode::Local);
+    if (!serial_.releaseDeadline())
+    {
+        applyReload();
+    }
+}
+
+void Daemon::applyReload()
+{
     while (!grabs_.empty())
     {
         drop(grabs_.size() - 1);
     }
     serial_.close("configuration reloaded", Clock::now());
-    config_ = std::move(next);
+    config_ = std::move(*nextConfig_);
+    nextConfig_.reset();
     dirty_ = true;
 }
 
@@ -684,7 +707,7 @@ void Daemon::acceptPeer()
     {
         // Socket mode and parent directory govern group access, including
         // supplementary groups. SO_PEERCRED requires a valid Linux peer.
-        peers_.push_back({std::move(fd), Clock::now() + 1s});
+        peers_.push_back({std::move(fd), Clock::now() + 1s, {}});
     }
 }
 
@@ -708,7 +731,22 @@ void Daemon::serve(Peer &peer)
         {
             throw std::runtime_error("invalid IPC request or protocol version");
         }
-        response = "OK " + command(message.substr(4));
+        const auto request = message.substr(4);
+        response = "OK " + command(request);
+        if (serial_.releaseDeadline())
+        {
+            if (request == "reload")
+            {
+                peer.releaseReply = std::move(response);
+                return;
+            }
+            if (request == "local" || request == "toggle")
+            {
+                // Build a fresh status once the UART fence resolves.
+                peer.releaseReply.emplace();
+                return;
+            }
+        }
         if (response.size() > 65535)
         {
             throw std::runtime_error("control response exceeds size limit");
@@ -725,6 +763,18 @@ void Daemon::serve(Peer &peer)
     send(peer.fd.get(), response.data(), response.size(), MSG_NOSIGNAL);
 }
 
+int Daemon::poll(pollfd *fds, nfds_t count, int timeout) const
+{
+    if (const auto deadline = serial_.releaseDeadline())
+    {
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
+            *deadline - Clock::now());
+        timeout = std::min(timeout,
+                           static_cast<int>(std::max(0ms, remaining).count()));
+    }
+    return ::poll(fds, count, timeout);
+}
+
 void Daemon::run()
 {
     sd_notify(0, "READY=1");
@@ -733,6 +783,10 @@ void Daemon::run()
     auto scan = last + 1s;
     while (true)
     {
+        if (stopping_ && !serial_.releaseDeadline())
+        {
+            return;
+        }
         const auto now = Clock::now();
         const auto boot = bootTime();
         // The boot clock includes suspend time. Its drift relative to the
@@ -769,7 +823,9 @@ void Daemon::run()
         const auto firstPeer = watched.size();
         for (const auto &peer : peers_)
         {
-            watched.push_back({peer.fd.get(), POLLIN, 0});
+            watched.push_back(
+                {peer.fd.get(),
+                 static_cast<short>(peer.releaseReply ? 0 : POLLIN), 0});
         }
         // libevdev can still hold unread events after the kernel fd drains.
         const bool pending = std::ranges::any_of(
@@ -808,8 +864,9 @@ void Daemon::run()
             {
                 if (signal.ssi_signo != SIGHUP)
                 {
+                    stopping_ = true;
                     switchMode(Mode::Local);
-                    return;
+                    continue;
                 }
                 try
                 {
@@ -853,14 +910,32 @@ void Daemon::run()
                 }
             }
         }
+        if (nextConfig_ && !serial_.releaseDeadline())
+        {
+            applyReload();
+        }
         for (std::size_t i = peers_.size(); i > 0; --i)
         {
             const auto events = watched[firstPeer + i - 1].revents;
+            auto &peer = peers_[i - 1];
+            if (peer.releaseReply && !serial_.releaseDeadline() && !events)
+            {
+                const auto response =
+                    peer.releaseReply->empty()
+                        ? "OK " + status().dump(-1, ' ', false,
+                                                Json::error_handler_t::replace)
+                        : *peer.releaseReply;
+                send(peer.fd.get(), response.data(), response.size(),
+                     MSG_NOSIGNAL);
+                peers_.erase(peers_.begin() + i - 1);
+                continue;
+            }
             if (events & POLLIN)
             {
-                serve(peers_[i - 1]);
+                serve(peer);
             }
-            if (events || polled >= peers_[i - 1].timeout)
+            if ((events && (!peer.releaseReply || (events & ~POLLIN))) ||
+                polled >= peer.timeout)
             {
                 peers_.erase(peers_.begin() + i - 1);
             }

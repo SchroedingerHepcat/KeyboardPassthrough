@@ -15,8 +15,10 @@ Reconnect retries use bounded backoff from 100 ms to 2 s. The next successful
 connection remains in LOCAL. Use [UART enrollment](../getting-started/uart-setup.md)
 to retrieve and save the correct selector.
 
-When leaving REMOTE with a healthy link, KeyPass waits up to 150 ms for a
+When leaving REMOTE, LOCAL input resumes immediately. KeyPass allows up to 150 ms for a
 protocol reply confirming the Pico queued the release. This confirms receipt
-by the Pico. The USB host processes the release on its own schedule. If the
+by the Pico. The USB host processes the release on its own schedule. The status field
+`serial.release_pending` indicates the handoff is in progress. Control requests
+that leave REMOTE or reload configuration reply after that handoff. If the
 reply fails or the queue is full, KeyPass drops the link and the Pico watchdog
 clears held keys.
