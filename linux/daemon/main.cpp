@@ -1,4 +1,5 @@
 #include "discovery.hpp"
+#include "input_order.hpp"
 #include "platform.hpp"
 #include "serial.hpp"
 
@@ -65,6 +66,9 @@ struct Grab
     Fd fd;
     Evdev evdev{nullptr, libevdev_free};
     Keys pressed;
+    std::optional<input_event> next;
+    bool drained{};
+    bool interrupted{};
 };
 
 Fd signalFd()
@@ -132,13 +136,6 @@ struct Peer
     Clock::time_point timeout;
 };
 
-struct PendingKey
-{
-    input_event event;
-    std::size_t index;
-    std::size_t arrival;
-};
-
 class Daemon
 {
   public:
@@ -172,7 +169,7 @@ class Daemon
     void createOutput();
     void openInput(const Device &device);
     void drop(std::size_t i);
-    bool readInput(std::size_t index);
+    bool readInput(Grab &grab, unsigned &budget);
     void route(Grab &grab, const input_event &event);
     void processInputs(const std::vector<pollfd> &watched);
     void emit(unsigned key, int value);
@@ -195,8 +192,6 @@ class Daemon
     std::vector<Device> inputs_, adapters_;
     Uinput output_{nullptr, libevdev_uinput_destroy};
     std::vector<Grab> grabs_;
-    std::vector<PendingKey> pending_;
-    std::vector<std::size_t> disconnected_;
     std::vector<Peer> peers_;
     Router router_;
     Serial serial_;
@@ -298,7 +293,7 @@ void Daemon::openInput(const Device &device)
         errno = -result;
         throw systemError("grab selected keyboard");
     }
-    grabs_.push_back({device, std::move(fd), std::move(dev), {}});
+    grabs_.push_back({device, std::move(fd), std::move(dev), {}, {}});
 }
 
 void Daemon::emit(unsigned key, int value)
@@ -421,30 +416,39 @@ void Daemon::refresh(Inventory inventory)
     }
 }
 
-bool Daemon::readInput(std::size_t index)
+bool Daemon::readInput(Grab &grab, unsigned &budget)
 {
-    const auto start = pending_.size();
-    input_event event{};
-    for (unsigned i = 0; i < 64; ++i)
+    while (!grab.drained && budget != 0)
     {
+        --budget;
+        input_event event{};
         const auto result = libevdev_next_event(
-            grabs_[index].evdev.get(), LIBEVDEV_READ_FLAG_NORMAL, &event);
-        if (result == -EAGAIN || result == -EINTR)
+            grab.evdev.get(), LIBEVDEV_READ_FLAG_NORMAL, &event);
+        if (result == -EINTR)
         {
+            continue;
+        }
+        if (result == -EAGAIN)
+        {
+            grab.drained = true;
             return true;
         }
         if (result != LIBEVDEV_READ_STATUS_SUCCESS)
         {
-            // SYN_DROPPED also takes this path. Reopen with a clean baseline.
-            pending_.resize(start);
-            return false;
+            // SYN_DROPPED invalidates this stream until the next open.
+            grab.drained = grab.interrupted = true;
+            inputError_ = "selected keyboard event stream interrupted";
+            switchMode(Mode::Local);
+            dirty_ = true;
+            return true;
         }
         if (event.type == EV_KEY && keyboardCode(event.code))
         {
-            pending_.push_back({event, index, pending_.size()});
+            grab.next = event;
+            return true;
         }
     }
-    return true;
+    return grab.drained;
 }
 
 void Daemon::route(Grab &grab, const input_event &event)
@@ -504,41 +508,34 @@ void Daemon::route(Grab &grab, const input_event &event)
 
 void Daemon::processInputs(const std::vector<pollfd> &watched)
 {
-    pending_.clear();
-    disconnected_.clear();
     for (std::size_t i = 0; i < grabs_.size(); ++i)
     {
-        const auto events = watched[i + 5].revents;
-        if ((events & (POLLERR | POLLHUP | POLLNVAL)) ||
-            (((events & POLLIN) ||
-              libevdev_has_event_pending(grabs_[i].evdev.get()) > 0) &&
-             !readInput(i)))
+        auto &grab = grabs_[i];
+        grab.interrupted =
+            watched[i + 5].revents & (POLLERR | POLLHUP | POLLNVAL);
+        grab.drained = grab.interrupted;
+        if (grab.interrupted)
         {
-            disconnected_.push_back(i);
+            grab.next.reset();
+            inputError_ = "selected keyboard event stream interrupted";
+            switchMode(Mode::Local);
+            dirty_ = true;
         }
     }
-    if (!disconnected_.empty())
+    unsigned budget = 64;
+    while (auto *grab = nextInput(grabs_, [&](Grab &source)
+                                  { return readInput(source, budget); }))
     {
-        inputError_ = "selected keyboard event stream interrupted";
-        switchMode(Mode::Local);
-        dirty_ = true;
+        const auto event = *grab->next;
+        grab->next.reset();
+        route(*grab, event);
     }
-    // poll order depends on the descriptor layout, so a modifier from
-    // one keyboard and a trigger from another must be ordered by event time.
-    std::ranges::sort(pending_, {},
-                      [](const PendingKey &key)
-                      {
-                          return std::tuple(key.event.time.tv_sec,
-                                            key.event.time.tv_usec,
-                                            key.arrival);
-                      });
-    for (const auto &key : pending_)
+    for (std::size_t i = grabs_.size(); i > 0; --i)
     {
-        route(grabs_[key.index], key.event);
-    }
-    for (auto i = disconnected_.rbegin(); i != disconnected_.rend(); ++i)
-    {
-        drop(*i);
+        if (grabs_[i - 1].interrupted)
+        {
+            drop(i - 1);
+        }
     }
 }
 
@@ -776,8 +773,12 @@ void Daemon::run()
         }
         // libevdev can still hold unread events after the kernel fd drains.
         const bool pending = std::ranges::any_of(
-            grabs_, [](const Grab &grab)
-            { return libevdev_has_event_pending(grab.evdev.get()) > 0; });
+            grabs_,
+            [](const Grab &grab)
+            {
+                return grab.next ||
+                       libevdev_has_event_pending(grab.evdev.get()) > 0;
+            });
         if (poll(watched.data(), watched.size(), pending ? 0 : 50) < 0)
         {
             if (errno == EINTR)
