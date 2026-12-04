@@ -1,0 +1,306 @@
+#include "platform.hpp"
+#include "serial.hpp"
+
+#include <keypass/client.hpp>
+#include <keypass/endpoint.hpp>
+
+#include <csignal>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <gtest/gtest.h>
+#include <poll.h>
+#include <pty.h>
+#include <stdexcept>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+namespace
+{
+using namespace keypass;
+using namespace keypass::host;
+using namespace std::chrono_literals;
+
+Device adapter(std::string node, std::string id, std::string path)
+{
+    Device device;
+    device.node = std::move(node);
+    device.sysPath = "/sys" + device.node;
+    device.vendor = "test-vid";
+    device.product = "test-pid";
+    device.serial = std::move(id);
+    device.physicalPath = std::move(path);
+    return device;
+}
+
+TEST(Discovery, TracksHardwareSerialAcrossPortAndNodeChanges)
+{
+    Selector selector;
+    selector.serial = "intended";
+    selector.vendor = "test-vid";
+    selector.product = "test-pid";
+    EXPECT_FALSE(resolve(selector, {}).device);
+    std::vector devices{adapter("/dev/ttyUSB0", "other", "port2"),
+                        adapter("/dev/ttyUSB1", "intended", "port1")};
+    EXPECT_EQ(resolve(selector, devices).device, &devices[1]);
+    devices[1] = adapter("/dev/ttyUSB7", "intended", "port3");
+    EXPECT_EQ(resolve(selector, devices).device->node, "/dev/ttyUSB7");
+    devices.push_back(adapter("/dev/ttyUSB8", "intended", "port4"));
+    EXPECT_TRUE(resolve(selector, devices).ambiguous);
+    EXPECT_FALSE(resolve(selector, devices).device);
+}
+
+TEST(Discovery, RequiresSamePhysicalPortWhenSerialIsMissing)
+{
+    Selector selector;
+    selector.physicalPath = "chosen-port";
+    std::vector devices{adapter("/dev/ttyUSB0", "", "chosen-port")};
+    EXPECT_TRUE(resolve(selector, devices).device);
+    devices[0].node = "/dev/ttyUSB6";
+    EXPECT_TRUE(resolve(selector, devices).device);
+    devices[0].physicalPath = "different-port";
+    EXPECT_FALSE(resolve(selector, devices).device);
+    EXPECT_FALSE(resolve({}, devices).device);
+}
+
+class SimulatedPico
+{
+  public:
+    SimulatedPico()
+    {
+        int master, slave;
+        if (openpty(&master, &slave, nullptr, nullptr, nullptr) != 0)
+        {
+            throw systemError("open PTY");
+        }
+        master_.reset(master);
+        Fd endpoint(slave);
+        if (fcntl(master_.get(), F_SETFL, O_NONBLOCK) < 0)
+        {
+            throw systemError("set PTY nonblocking");
+        }
+        device = adapter(ttyname(endpoint.get()), "test", "test");
+    }
+
+    void receive(unsigned now)
+    {
+        std::array<std::uint8_t, 256> bytes{};
+        const auto count = read(master_.get(), bytes.data(), bytes.size());
+        for (ssize_t i = 0; i < count; ++i)
+        {
+            if (const auto frame = decoder_.push(bytes[i]))
+            {
+                if (auto reply = endpoint.receive(*frame, now, mounted))
+                {
+                    if (wrongVersion)
+                    {
+                        ++reply->revision;
+                    }
+                    const auto packet = wire::encode(*reply);
+                    ASSERT_EQ(
+                        write(master_.get(), packet.bytes.data(), packet.size),
+                        static_cast<ssize_t>(packet.size));
+                }
+            }
+        }
+    }
+
+    void disconnect() { master_.reset(); }
+    Device device;
+    wire::Endpoint endpoint;
+    bool mounted = true;
+    bool wrongVersion = false;
+
+  private:
+    Fd master_;
+    wire::Decoder decoder_;
+};
+
+void service(Serial &serial, Clock::time_point now)
+{
+    pollfd watched{serial.fd(), serial.events(), 0};
+    ASSERT_GE(poll(&watched, 1, 0), 0);
+    serial.service(watched.revents, now);
+}
+
+void handshake(Serial &serial, SimulatedPico &pico, Clock::time_point start)
+{
+    serial.refresh({&pico.device, false}, 115200, start);
+    service(serial, start);
+    pico.receive(0);
+    service(serial, start + 1ms);
+}
+
+TEST(Serial, NegotiatesSendsOrderedStatesAndRecoversOnNewEndpoint)
+{
+    Serial serial;
+    auto start = Clock::now();
+    serial.refresh({}, 115200, start);
+    EXPECT_FALSE(serial.ready());
+    SimulatedPico first;
+    handshake(serial, first, start);
+    ASSERT_TRUE(serial.ready()) << serial.status();
+    EXPECT_EQ(serial.version(), KEYPASS_TEST_VERSION);
+    first.endpoint.reportSubmitted();
+    const wire::Report press{2, 0, 4};
+    ASSERT_TRUE(serial.submit(press));
+    ASSERT_TRUE(serial.release());
+    service(serial, start + 5ms);
+    first.receive(5);
+    EXPECT_EQ(first.endpoint.nextReport(), press);
+    first.endpoint.reportSubmitted();
+    EXPECT_EQ(first.endpoint.nextReport(), wire::Report{});
+    first.disconnect();
+    service(serial, start + 6ms);
+    EXPECT_FALSE(serial.ready());
+    EXPECT_FALSE(serial.submit(press));
+
+    SimulatedPico second;
+    handshake(serial, second, start + 2100ms);
+    EXPECT_TRUE(serial.ready()) << serial.status();
+    serial.refresh({nullptr, true}, 115200, start + 2102ms);
+    EXPECT_FALSE(serial.ready());
+    EXPECT_NE(serial.status().find("ambiguous"), std::string::npos);
+}
+
+TEST(Serial, RefusesUnreadyWrongVersionAndSilentEndpoints)
+{
+    const auto start = Clock::now();
+    {
+        Serial serial;
+        SimulatedPico pico;
+        pico.mounted = false;
+        handshake(serial, pico, start);
+        EXPECT_FALSE(serial.ready());
+        EXPECT_NE(serial.status().find("USB HID is unavailable"),
+                  std::string::npos);
+    }
+    {
+        Serial serial;
+        SimulatedPico pico;
+        pico.wrongVersion = true;
+        handshake(serial, pico, start);
+        EXPECT_FALSE(serial.ready());
+        EXPECT_NE(serial.status().find("incompatible"), std::string::npos);
+    }
+    {
+        Serial serial;
+        SimulatedPico pico;
+        serial.refresh({&pico.device, false}, 115200, start);
+        service(serial, start);
+        service(serial, start + 451ms);
+        EXPECT_FALSE(serial.ready());
+        EXPECT_NE(serial.status().find("timed out"), std::string::npos);
+    }
+}
+
+TEST(Serial, MissingHeartbeatClearsReadiness)
+{
+    Serial serial;
+    SimulatedPico pico;
+    const auto start = Clock::now();
+    handshake(serial, pico, start);
+    ASSERT_TRUE(serial.ready()) << serial.status();
+    service(serial, start + 102ms);
+    pico.receive(102);
+    service(serial, start + 103ms);
+    EXPECT_TRUE(serial.ready());
+    service(serial, start + 205ms);
+    service(serial, start + 556ms);
+    EXPECT_FALSE(serial.ready());
+}
+
+TEST(Serial, ReopensAnAdapterWhenTheSamePicoLaterBecomesReady)
+{
+    Serial serial;
+    SimulatedPico pico;
+    pico.mounted = false;
+    const auto start = Clock::now();
+    handshake(serial, pico, start);
+    ASSERT_FALSE(serial.ready());
+    pico.mounted = true;
+    handshake(serial, pico, start + 500ms);
+    EXPECT_TRUE(serial.ready()) << serial.status();
+}
+
+class DaemonFixture : public testing::Test
+{
+  protected:
+    void SetUp() override
+    {
+        char path[] = "/tmp/keypass-test-XXXXXX";
+        ASSERT_NE(mkdtemp(path), nullptr);
+        directory = path;
+        config = directory + "/keypass.toml";
+        socket = directory + "/control.sock";
+        std::ofstream(config) << "[serial]\nbaud = 115200\n";
+        child = fork();
+        ASSERT_NE(child, -1);
+        if (child == 0)
+        {
+            execl(KEYPASS_DAEMON, KEYPASS_DAEMON, config.c_str(),
+                  socket.c_str(), nullptr);
+            _exit(127);
+        }
+        const auto deadline = Clock::now() + 2s;
+        while (Clock::now() < deadline)
+        {
+            try
+            {
+                Client(socket).getStatus();
+                return;
+            }
+            catch (const std::exception &)
+            {
+                std::this_thread::sleep_for(10ms);
+            }
+        }
+        FAIL() << "daemon control socket did not answer";
+    }
+    void TearDown() override
+    {
+        if (child > 0)
+        {
+            kill(child, SIGTERM);
+            waitpid(child, nullptr, 0);
+        }
+        if (!directory.empty())
+        {
+            std::filesystem::remove_all(directory);
+        }
+    }
+
+    std::string directory, config, socket;
+    pid_t child = -1;
+};
+
+TEST_F(DaemonFixture, DefaultsLocalWithoutHardwareAndRejectsRemote)
+{
+    const Client client(socket);
+    EXPECT_EQ(client.getStatus().mode, Mode::Local);
+    EXPECT_NE(client.serialStatus().find("\"ready\":false"), std::string::npos);
+    EXPECT_THROW(client.setMode(Mode::Remote), ControlError);
+    client.setMode(Mode::Local);
+    EXPECT_EQ(client.getStatus().mode, Mode::Local);
+    EXPECT_TRUE(client.serialDevices().starts_with('['));
+    EXPECT_EQ(client.request("config validate"), "configuration valid");
+    EXPECT_THROW(client.request("bogus"), ControlError);
+}
+
+TEST_F(DaemonFixture, KeepsLastGoodConfigurationWhenReloadFails)
+{
+    const Client client(socket);
+    std::ofstream(config) << "[serial]\nlink = '/dev/ttyUSB0'\n";
+    EXPECT_THROW(client.reload(), ControlError);
+    EXPECT_NE(client.config().find("115200"), std::string::npos);
+    EXPECT_THROW(
+        client.setShortcut("remote", "KEY_LEFTCTRL+KEY_LEFTALT+KEY_F12"),
+        ControlError);
+    EXPECT_NO_THROW(
+        client.setShortcut("remote", "KEY_LEFTCTRL+KEY_LEFTALT+KEY_F10"));
+    std::ofstream(config) << "[serial]\nbaud = 230400\n";
+    EXPECT_NO_THROW(client.reload());
+    EXPECT_NE(client.config().find("230400"), std::string::npos);
+}
+} // namespace
