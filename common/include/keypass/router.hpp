@@ -35,12 +35,18 @@ struct Routing
     bool forward{};
 };
 
+// Keep one Keys instance per input device and pass every held key through
+// remove() before discarding that instance. A key held on several devices
+// remains logically down until the last device releases it.
 class Router
 {
   public:
     Routing event(Keys &device, unsigned key, int value,
                   const std::vector<Shortcut> &shortcuts);
     bool remove(Keys &device, unsigned key);
+    // Release delivered keys at the old destination before calling this.
+    // Held keys stay suppressed until their last physical release so a
+    // mode change cannot turn an existing hold into a new press.
     void quarantineHeld();
     const Keys &delivered() const { return delivered_; }
     wire::Report report() const;

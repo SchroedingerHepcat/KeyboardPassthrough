@@ -12,3 +12,8 @@ cmake --preset debug -DKEYPASS_LINUX=OFF
 cmake --build --preset debug
 ctest --preset debug
 ```
+
+## License
+
+KeyPass is licensed under the GNU General Public License, version 3 only
+(GPL-3.0-only). [Full license text](LICENSE)
