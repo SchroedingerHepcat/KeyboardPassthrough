@@ -473,5 +473,21 @@ TEST(InputIntegration, RoutesRemoteReportsAndRecoversFromDisconnect)
             return reports.size() >= 4 && reports[reports.size() - 2] == b &&
                    reports.back() == Report{};
         }));
+
+    first.send(KEY_B, 1);
+    ASSERT_TRUE(until([&] { return lastIs(replacement, b); }));
+    client.reload();
+    EXPECT_EQ(client.getStatus().mode, Mode::Local);
+    ASSERT_TRUE(until([&] { return lastIs(replacement, {}); }));
+    first.send(KEY_B, 0);
+    ASSERT_TRUE(until(
+        [&]
+        {
+            return client.getStatus().json.find("\"keyboards\":2") !=
+                   std::string::npos;
+        }));
+    first.send(KEY_A, 1);
+    ASSERT_TRUE(until([&] { return readKey(output, KEY_A, 1); }));
+    first.send(KEY_A, 0);
 }
 } // namespace
