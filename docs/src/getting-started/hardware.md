@@ -18,7 +18,7 @@ control. Set the same baud on both sides if changing it.
 ## Build and flash
 
 Install the standard ARM bare-metal GCC toolchain with newlib and C++ libraries.
-Check out the Pico SDK and its TinyUSB submodule:
+The build uses Pico SDK 2.1.1 and its pinned TinyUSB revision.
 
 ```bash
 git clone --branch 2.1.1 --depth 1 https://github.com/raspberrypi/pico-sdk.git
@@ -29,7 +29,7 @@ bash scripts/build-pico.sh
 
 The SDK uses picotool to produce the UF2. Flash using the RP2040 BOOTSEL volume.
 Disconnect the Pico, hold BOOTSEL while reconnecting its USB cable, then release
-the button. Identify the exact mounted `RPI-RP2` volume and run:
+the button. Pass the exact mounted `RPI-RP2` volume to the flashing script.
 
 ```bash
 bash scripts/flash-pico.sh build/pico/keypass-pico.uf2 /path/to/RPI-RP2 --yes

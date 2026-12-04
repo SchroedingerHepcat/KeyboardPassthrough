@@ -65,11 +65,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libevdev-dev libudev-dev libsystemd-dev libtomlplusplus-dev libgtest-dev libgmock-dev
           bash scripts/build-linux.sh debug -DKEYPASS_DEVICE_TESTS=ON -DKEYPASS_PYTHON=OFF
+      - name: Check runner input support
+        id: input
+        run: |
           if sudo modprobe uinput && [[ -c /dev/uinput && -d /run/udev/data ]]; then
-            sudo ctest --test-dir build/debug -R '^host.virtual-input$' --output-on-failure --no-tests=error
+            echo 'available=true' >> "$GITHUB_OUTPUT"
           else
             echo 'Virtual input tests skipped: this runner lacks uinput or active udev.' >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Run the isolated virtual input test
+        if: steps.input.outputs.available == 'true'
+        run: sudo bash scripts/test-virtual-input.sh "$PWD/build/debug/tests/keypass_input_tests" "$PWD/build/debug/linux/keypassd"
   pico:
     name: RP2040 firmware
     runs-on: ubuntu-24.04

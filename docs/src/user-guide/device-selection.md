@@ -2,7 +2,7 @@
 
 Use `keypass devices` to list keyboard-class event interfaces and identify
 stable links, physical topology, USB serial, VID/PID, and interface number.
-Inspect a candidate from an unselected keyboard:
+Run the following commands from an unselected keyboard.
 
 ```bash
 ls -l /dev/input/by-id /dev/input/by-path
@@ -12,7 +12,7 @@ udevadm info --query=property --name="$chosen_keyboard_link"
 Choose a stable link for the Kinesis keyboard and a separate link for the
 Kinesis numeric keypad. Confirm which USB interface supplies keys. Include
 only those two event nodes in your configuration. For each chosen event node,
-grant access with an exact local rule, for example:
+grant access with a local rule that specifies the exact device path.
 
 ```udev
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEY}=="1", ENV{ID_PATH}=="<exact-event-interface-path>", GROUP="keypass-devices", MODE="0640"

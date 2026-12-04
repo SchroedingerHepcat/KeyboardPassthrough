@@ -4,7 +4,7 @@ Targets for added latency are local median below 0.5 ms and p99 below 2 ms.
 Remote targets are median below 5 ms and p99 below 10 ms. They require physical
 measurement on the intended machines.
 
-For CPU-only measurements, build and run the core benchmark:
+The core benchmark measures routing and serial frame construction on the CPU.
 
 ```bash
 bash scripts/build-linux.sh release

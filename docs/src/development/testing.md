@@ -17,7 +17,8 @@ firmware session state. Linux suites start the daemon, test IPC and config,
 and exercise serial transport against a pseudo-terminal simulator sharing the
 firmware endpoint code. The tty metadata tests use synthetic device candidates.
 
-In an isolated Linux VM with active udev and uinput, enable the test devices:
+Run the virtual keyboard suite in an isolated Linux VM with active udev and
+uinput.
 
 ```bash
 bash scripts/build-linux.sh debug -DKEYPASS_DEVICE_TESTS=ON
@@ -28,3 +29,28 @@ The script creates and selects named fixture keyboards only. It verifies grabs
 and local forwarding, duplicate keys, unplug, reconnect and crash cleanup.
 Skipped tests report missing runner capabilities. Hardware checks still require
 a real Pico, adapter, keyboards and destination reader.
+
+## Hardware validation
+
+Keep SSH or an unselected keyboard available. Check physical evdev selection
+and local reinjection for both enrolled keyboards. With a test field focused on
+the destination, switch to REMOTE, try a rapid press/release and a modifier chord
+across the two keyboards, then use the configured escape chord.
+
+Repeat with a key held while you unplug the adapter and while you disconnect the
+Pico's USB cable. Check that the daemon switches to LOCAL and the destination
+releases all keys. Reattach the adapter, confirm the stable identity and a new
+handshake, and verify the system remains LOCAL until you switch it. Repeat
+without hardware at boot and after suspend/resume. Record physical latency
+separately using the [performance guide](../reference/performance.md).
+
+## Documentation build
+
+Run `bash scripts/build-docs.sh` to build the site and check internal links.
+If mdBook v0.4.52 is already installed, run it directly to generate the site or
+serve it on your local development machine.
+
+```bash
+mdbook build docs
+mdbook serve docs --hostname 127.0.0.1
+```
