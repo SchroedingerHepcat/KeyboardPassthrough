@@ -1,0 +1,20 @@
+name: Hardware validation
+on:
+  workflow_dispatch:
+    inputs:
+      confirmed:
+        description: 'A dedicated enrolled KeyPass rig is ready and attended'
+        required: true
+        type: boolean
+permissions:
+  contents: read
+jobs:
+  hardware:
+    name: Attended Pico mode and readiness check
+    if: inputs.confirmed && github.ref == 'refs/heads/master'
+    runs-on: [self-hosted, linux, keypass-hardware]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: bash scripts/test-hardware.sh --confirm-dedicated-keypass-rig
