@@ -54,3 +54,9 @@ serve it on your local development machine.
 mdbook build docs
 mdbook serve docs --hostname 127.0.0.1
 ```
+
+The isolated input suite also drives the daemon from virtual keyboards to the
+Pico protocol simulator over a PTY. A test-only daemon executable supplies the
+PTY adapter identity. The production executable uses ordinary udev discovery.
+The tests check exact HID reports, ignored devices and shortcut triggers,
+held keys across mode changes, and LOCAL recovery after transport loss.

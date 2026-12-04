@@ -1,7 +1,9 @@
 #include "platform.hpp"
 
 #include <keypass/client.hpp>
+#include <keypass/endpoint.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -12,6 +14,8 @@
 #include <libevdev/libevdev-uinput.h>
 #include <libevdev/libevdev.h>
 #include <memory>
+#include <mutex>
+#include <pty.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <thread>
@@ -36,7 +40,8 @@ class Keyboard
         }
         libevdev_set_name(device.get(), name.c_str());
         libevdev_set_id_bustype(device.get(), BUS_VIRTUAL);
-        for (auto key : {KEY_A, KEY_B, KEY_LEFTCTRL, KEY_LEFTALT, KEY_F11})
+        for (auto key :
+             {KEY_A, KEY_B, KEY_C, KEY_LEFTCTRL, KEY_LEFTALT, KEY_F11, KEY_F12})
         {
             libevdev_enable_event_code(device.get(), EV_KEY, key, nullptr);
         }
@@ -137,17 +142,102 @@ struct Process
     pid_t pid = -1;
 };
 
+std::string require(const char *name)
+{
+    const auto *value = std::getenv(name);
+    if (!value)
+    {
+        throw std::runtime_error(std::string("missing ") + name);
+    }
+    return value;
+}
+
+class SimulatedPico
+{
+  public:
+    explicit SimulatedPico(const std::filesystem::path &link)
+    {
+        char node[128]{};
+        int master, slave;
+        if (openpty(&master, &slave, node, nullptr, nullptr) != 0)
+        {
+            throw keypass::host::systemError("open Pico PTY");
+        }
+        master_.reset(master);
+        Fd setup(slave);
+        if (fcntl(master_.get(), F_SETFL, O_NONBLOCK) != 0)
+        {
+            throw keypass::host::systemError("set Pico PTY nonblocking");
+        }
+        std::filesystem::create_symlink(node, link);
+        worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
+    }
+
+    void disconnect() { connected_ = false; }
+
+    std::vector<keypass::wire::Report> reports()
+    {
+        std::lock_guard lock(mutex_);
+        return reports_;
+    }
+
+  private:
+    void run(std::stop_token stop)
+    {
+        using namespace keypass::wire;
+        const auto start = std::chrono::steady_clock::now();
+        Endpoint endpoint;
+        Decoder decoder;
+        while (!stop.stop_requested())
+        {
+            const auto now =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - start)
+                    .count();
+            endpoint.tick(now, true);
+            if (!connected_)
+            {
+                master_.reset();
+            }
+            if (master_)
+            {
+                std::array<std::uint8_t, 256> bytes{};
+                const auto count =
+                    read(master_.get(), bytes.data(), bytes.size());
+                for (ssize_t i = 0; i < count; ++i)
+                {
+                    if (const auto frame = decoder.push(bytes[i]))
+                    {
+                        if (const auto reply =
+                                endpoint.receive(*frame, now, true))
+                        {
+                            const auto packet = encode(*reply);
+                            ASSERT_EQ(write(master_.get(), packet.bytes.data(),
+                                            packet.size),
+                                      static_cast<ssize_t>(packet.size));
+                        }
+                    }
+                }
+            }
+            while (const auto report = endpoint.nextReport())
+            {
+                std::lock_guard lock(mutex_);
+                reports_.push_back(*report);
+                endpoint.reportSubmitted();
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+    }
+
+    Fd master_;
+    std::atomic_bool connected_{true};
+    std::mutex mutex_;
+    std::vector<keypass::wire::Report> reports_;
+    std::jthread worker_;
+};
+
 TEST(InputIntegration, GrabsOnlySelectedInterfacesMergesAndReleases)
 {
-    const auto require = [](const char *name)
-    {
-        const auto *value = std::getenv(name);
-        if (!value)
-        {
-            throw std::runtime_error(std::string("missing ") + name);
-        }
-        return std::string(value);
-    };
     const auto prefix = require("KEYPASS_TEST_PREFIX");
     const auto directory = require("KEYPASS_TEST_DIR");
     const auto executable = require("KEYPASS_TEST_DAEMON");
@@ -221,6 +311,167 @@ TEST(InputIntegration, GrabsOnlySelectedInterfacesMergesAndReleases)
         [&]
         {
             return grabPossible(link("first")) && grabPossible(link("second"));
+        }));
+}
+
+TEST(InputIntegration, RoutesRemoteReportsAndRecoversFromDisconnect)
+{
+    using keypass::Mode;
+    using keypass::wire::Report;
+    const auto prefix = require("KEYPASS_TEST_PREFIX");
+    const auto directory = require("KEYPASS_TEST_DIR");
+    const auto executable = require("KEYPASS_TEST_DAEMON");
+    const auto link = [&](const std::string &suffix)
+    { return "/dev/input/by-path/" + prefix + '-' + suffix; };
+    const auto uart = std::filesystem::path(directory) / "pico-uart";
+    const auto config = directory + "/remote.toml";
+    const auto socket = directory + "/remote.sock";
+    Keyboard first(prefix + "-first");
+    Keyboard second(prefix + "-second");
+    Keyboard spare(prefix + "-spare");
+    ASSERT_TRUE(until(
+        [&]
+        {
+            return grabPossible(link("first")) &&
+                   grabPossible(link("second")) && grabPossible(link("spare"));
+        }));
+
+    std::ofstream(config) << "[serial]\npath = 'keypass-pico-fixture'\n"
+                          << "[[keyboards]]\nlink = '" << link("first")
+                          << "'\n[[keyboards]]\nlink = '" << link("second")
+                          << "'\n";
+    Process daemon;
+    daemon.pid = fork();
+    ASSERT_GE(daemon.pid, 0);
+    if (daemon.pid == 0)
+    {
+        execl(executable.c_str(), executable.c_str(), config.c_str(),
+              socket.c_str(), nullptr);
+        _exit(127);
+    }
+
+    Fd output;
+    ASSERT_TRUE(until(
+        [&]
+        {
+            output = virtualOutput();
+            return bool(output);
+        }));
+    const Client client(socket);
+    ASSERT_TRUE(until(
+        [&]
+        {
+            return client.getStatus().json.find("\"keyboards\":2") !=
+                   std::string::npos;
+        }));
+    EXPECT_EQ(client.getStatus().mode, Mode::Local);
+    EXPECT_THROW(client.setMode(Mode::Remote), keypass::ControlError);
+
+    SimulatedPico pico(uart);
+    const auto ready = [&]
+    {
+        return client.serialStatus().find("\"ready\":true") !=
+               std::string::npos;
+    };
+    const auto lastIs = [](SimulatedPico &simulator, const Report &expected)
+    {
+        const auto history = simulator.reports();
+        return !history.empty() && history.back() == expected;
+    };
+    ASSERT_TRUE(until(ready, 4s));
+    ASSERT_TRUE(until([&] { return lastIs(pico, {}); }));
+
+    first.send(KEY_B, 1);
+    ASSERT_TRUE(until([&] { return readKey(output, KEY_B, 1); }));
+    first.send(KEY_B, 0);
+    ASSERT_TRUE(until([&] { return readKey(output, KEY_B, 0); }));
+    EXPECT_EQ(pico.reports(), std::vector<Report>{Report{}});
+
+    client.setMode(Mode::Remote);
+    ASSERT_EQ(client.getStatus().mode, Mode::Remote);
+    const Report a{0, 0, 4};
+    spare.send(KEY_C, 1);
+    spare.send(KEY_C, 0);
+    first.send(KEY_A, 1);
+    ASSERT_TRUE(until([&] { return lastIs(pico, a); }));
+    second.send(KEY_A, 1);
+    first.send(KEY_A, 0);
+    first.send(KEY_LEFTCTRL, 1);
+    second.send(KEY_LEFTALT, 1);
+    const Report chord{5, 0, 4};
+    ASSERT_TRUE(until([&] { return lastIs(pico, chord); }));
+    const auto beforeEscape = pico.reports();
+    ASSERT_GE(beforeEscape.size(), 5u);
+    EXPECT_EQ(beforeEscape[beforeEscape.size() - 3], a);
+    EXPECT_EQ(beforeEscape[beforeEscape.size() - 2], (Report{1, 0, 4}));
+    EXPECT_EQ(beforeEscape.back(), chord);
+    EXPECT_FALSE(readKey(output, KEY_A, 1));
+
+    second.send(KEY_F12, 1);
+    ASSERT_TRUE(until(
+        [&]
+        {
+            return client.getStatus().mode == Mode::Local && lastIs(pico, {});
+        }));
+    second.send(KEY_F12, 0);
+    second.send(KEY_LEFTALT, 0);
+    first.send(KEY_LEFTCTRL, 0);
+    for (const auto &report : pico.reports())
+    {
+        for (std::size_t slot = 2; slot < report.size(); ++slot)
+        {
+            EXPECT_NE(report[slot], 5) << "LOCAL-only key reached the Pico";
+            EXPECT_NE(report[slot], 6)
+                << "unselected keyboard reached the Pico";
+            EXPECT_NE(report[slot], 0x45)
+                << "the escape trigger reached the Pico";
+        }
+    }
+
+    // A is still held on the second keyboard when REMOTE is entered again.
+    const auto mark = pico.reports().size();
+    client.setMode(Mode::Remote);
+    second.send(KEY_A, 0);
+    second.send(KEY_B, 1);
+    const Report b{0, 0, 5};
+    ASSERT_TRUE(until([&] { return lastIs(pico, b); }));
+    const auto afterReentry = pico.reports();
+    for (std::size_t i = mark; i < afterReentry.size(); ++i)
+    {
+        EXPECT_TRUE(afterReentry[i] == Report{} || afterReentry[i] == b);
+    }
+
+    pico.disconnect();
+    std::filesystem::remove(uart);
+    ASSERT_TRUE(until(
+        [&]
+        {
+            return client.getStatus().mode == Mode::Local && lastIs(pico, {});
+        }));
+    EXPECT_FALSE(ready());
+    EXPECT_THROW(client.setMode(Mode::Remote), keypass::ControlError);
+
+    second.send(KEY_B, 0);
+    first.send(KEY_A, 1);
+    ASSERT_TRUE(until([&] { return readKey(output, KEY_A, 1); }));
+    first.send(KEY_A, 0);
+    ASSERT_TRUE(until([&] { return readKey(output, KEY_A, 0); }));
+
+    SimulatedPico replacement(uart);
+    ASSERT_TRUE(until(ready, 4s));
+    EXPECT_EQ(client.getStatus().mode, Mode::Local);
+    ASSERT_TRUE(until([&] { return lastIs(replacement, {}); }));
+    EXPECT_EQ(replacement.reports(), std::vector<Report>{Report{}});
+    client.setMode(Mode::Remote);
+
+    first.send(KEY_B, 1);
+    first.send(KEY_B, 0);
+    ASSERT_TRUE(until(
+        [&]
+        {
+            const auto reports = replacement.reports();
+            return reports.size() >= 4 && reports[reports.size() - 2] == b &&
+                   reports.back() == Report{};
         }));
 }
 } // namespace
