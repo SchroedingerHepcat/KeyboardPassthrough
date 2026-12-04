@@ -174,6 +174,7 @@ class SimulatedPico
     }
 
     void disconnect() { connected_ = false; }
+    unsigned releases() const { return releases_; }
 
     std::vector<keypass::wire::Report> reports()
     {
@@ -216,6 +217,10 @@ class SimulatedPico
                                             packet.size),
                                       static_cast<ssize_t>(packet.size));
                         }
+                        else if (frame->type == Type::Release)
+                        {
+                            ++releases_;
+                        }
                     }
                 }
             }
@@ -231,6 +236,7 @@ class SimulatedPico
 
     Fd master_;
     std::atomic_bool connected_{true};
+    std::atomic_uint releases_{};
     std::mutex mutex_;
     std::vector<keypass::wire::Report> reports_;
     std::jthread worker_;
@@ -476,7 +482,9 @@ TEST(InputIntegration, RoutesRemoteReportsAndRecoversFromDisconnect)
 
     first.send(KEY_B, 1);
     ASSERT_TRUE(until([&] { return lastIs(replacement, b); }));
+    const auto releasesBeforeReload = replacement.releases();
     client.reload();
+    EXPECT_EQ(replacement.releases(), releasesBeforeReload + 1);
     EXPECT_EQ(client.getStatus().mode, Mode::Local);
     ASSERT_TRUE(until([&] { return lastIs(replacement, {}); }));
     first.send(KEY_B, 0);
