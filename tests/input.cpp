@@ -175,6 +175,8 @@ class SimulatedPico
 
     void disconnect() { connected_ = false; }
     unsigned releases() const { return releases_; }
+    void acceptUsb(bool ready) { acceptingUsb_ = ready; }
+    unsigned states() const { return states_; }
 
     std::vector<keypass::wire::Report> reports()
     {
@@ -221,11 +223,20 @@ class SimulatedPico
                         {
                             ++releases_;
                         }
+                        else if (frame->type == Type::State)
+                        {
+                            ++states_;
+                        }
                     }
                 }
             }
-            while (const auto report = endpoint.nextReport())
+            while (acceptingUsb_)
             {
+                const auto report = endpoint.nextReport();
+                if (!report)
+                {
+                    break;
+                }
                 std::lock_guard lock(mutex_);
                 reports_.push_back(*report);
                 endpoint.reportSubmitted();
@@ -237,6 +248,8 @@ class SimulatedPico
     Fd master_;
     std::atomic_bool connected_{true};
     std::atomic_uint releases_{};
+    std::atomic_bool acceptingUsb_{true};
+    std::atomic_uint states_{};
     std::mutex mutex_;
     std::vector<keypass::wire::Report> reports_;
     std::jthread worker_;
@@ -406,11 +419,8 @@ TEST(InputIntegration, RoutesRemoteReportsAndRecoversFromDisconnect)
     second.send(KEY_LEFTALT, 1);
     const Report chord{5, 0, 4};
     ASSERT_TRUE(until([&] { return lastIs(pico, chord); }));
-    const auto beforeEscape = pico.reports();
-    ASSERT_GE(beforeEscape.size(), 5u);
-    EXPECT_EQ(beforeEscape[beforeEscape.size() - 3], a);
-    EXPECT_EQ(beforeEscape[beforeEscape.size() - 2], (Report{1, 0, 4}));
-    EXPECT_EQ(beforeEscape.back(), chord);
+    EXPECT_EQ(pico.reports(), (std::vector<Report>{Report{}, Report{}, a,
+                                                   Report{1, 0, 4}, chord}));
     EXPECT_FALSE(readKey(output, KEY_A, 1));
 
     second.send(KEY_F12, 1);
@@ -422,17 +432,9 @@ TEST(InputIntegration, RoutesRemoteReportsAndRecoversFromDisconnect)
     second.send(KEY_F12, 0);
     second.send(KEY_LEFTALT, 0);
     first.send(KEY_LEFTCTRL, 0);
-    for (const auto &report : pico.reports())
-    {
-        for (std::size_t slot = 2; slot < report.size(); ++slot)
-        {
-            EXPECT_NE(report[slot], 5) << "LOCAL-only key reached the Pico";
-            EXPECT_NE(report[slot], 6)
-                << "unselected keyboard reached the Pico";
-            EXPECT_NE(report[slot], 0x45)
-                << "the escape trigger reached the Pico";
-        }
-    }
+    EXPECT_EQ(pico.reports(),
+              (std::vector<Report>{Report{}, Report{}, a, Report{1, 0, 4},
+                                   chord, Report{}}));
 
     // A is still held on the second keyboard when REMOTE is entered again.
     const auto mark = pico.reports().size();
@@ -469,16 +471,18 @@ TEST(InputIntegration, RoutesRemoteReportsAndRecoversFromDisconnect)
     ASSERT_TRUE(until([&] { return lastIs(replacement, {}); }));
     EXPECT_EQ(replacement.reports(), std::vector<Report>{Report{}});
     client.setMode(Mode::Remote);
-
+    ASSERT_TRUE(until([&] { return replacement.reports().size() == 2; }));
+    replacement.acceptUsb(false);
+    const auto beforeBackpressure = replacement.states();
     first.send(KEY_B, 1);
     first.send(KEY_B, 0);
-    ASSERT_TRUE(until(
-        [&]
-        {
-            const auto reports = replacement.reports();
-            return reports.size() >= 4 && reports[reports.size() - 2] == b &&
-                   reports.back() == Report{};
-        }));
+    ASSERT_TRUE(
+        until([&] { return replacement.states() == beforeBackpressure + 2; }));
+    EXPECT_EQ(replacement.reports(), (std::vector<Report>{Report{}, Report{}}));
+    replacement.acceptUsb(true);
+    ASSERT_TRUE(until([&] { return replacement.reports().size() == 4; }));
+    EXPECT_EQ(replacement.reports(),
+              (std::vector<Report>{Report{}, Report{}, b, Report{}}));
 
     first.send(KEY_B, 1);
     ASSERT_TRUE(until([&] { return lastIs(replacement, b); }));
