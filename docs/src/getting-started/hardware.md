@@ -24,7 +24,7 @@ The build uses Pico SDK 2.1.1 and its pinned TinyUSB revision.
 git clone --branch 2.1.1 --depth 1 https://github.com/raspberrypi/pico-sdk.git
 git -C pico-sdk submodule update --init --depth 1 lib/tinyusb
 export PICO_SDK_PATH="$PWD/pico-sdk"
-bash scripts/build-pico.sh
+bash scripts/build-pico.sh -DKEYPASS_USB_DEVELOPMENT=ON
 ```
 
 The SDK uses picotool to produce the UF2. Flash using the RP2040 BOOTSEL volume.
@@ -36,5 +36,7 @@ bash scripts/flash-pico.sh build/pico/keypass-pico.uf2 /path/to/RPI-RP2 --yes
 ```
 
 The Pico reboots after the firmware copy. Unplug it from the flashing machine
-and connect it to the destination machine for use. The stock build uses TinyUSB
-development VID/PID values. A product deployment needs an assigned VID/PID.
+and connect it to the destination machine for use. Use the development option with TinyUSB
+example IDs for isolated bench testing. For production, pass the project’s
+assigned IDs as `-DKEYPASS_USB_VID` and `-DKEYPASS_USB_PID`. Use hexadecimal
+values with four digits after `0x` and set `-DKEYPASS_USB_DEVELOPMENT=OFF`.
