@@ -9,9 +9,12 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 #include <poll.h>
 #include <pty.h>
 #include <stdexcept>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -161,7 +164,7 @@ TEST(Serial, NegotiatesSendsOrderedStatesAndRecoversOnNewEndpoint)
     EXPECT_TRUE(serial.ready()) << serial.status();
     serial.refresh({nullptr, true}, 115200, start + 2102ms);
     EXPECT_FALSE(serial.ready());
-    EXPECT_NE(serial.status().find("ambiguous"), std::string::npos);
+    EXPECT_NE(serial.status().dump().find("ambiguous"), std::string::npos);
 }
 
 TEST(Serial, RefusesUnreadyWrongVersionAndSilentEndpoints)
@@ -173,7 +176,7 @@ TEST(Serial, RefusesUnreadyWrongVersionAndSilentEndpoints)
         pico.mounted = false;
         handshake(serial, pico, start);
         EXPECT_FALSE(serial.ready());
-        EXPECT_NE(serial.status().find("USB HID is unavailable"),
+        EXPECT_NE(serial.status().dump().find("USB HID is unavailable"),
                   std::string::npos);
     }
     {
@@ -182,7 +185,8 @@ TEST(Serial, RefusesUnreadyWrongVersionAndSilentEndpoints)
         pico.wrongVersion = true;
         handshake(serial, pico, start);
         EXPECT_FALSE(serial.ready());
-        EXPECT_NE(serial.status().find("incompatible"), std::string::npos);
+        EXPECT_NE(serial.status().dump().find("incompatible"),
+                  std::string::npos);
     }
     {
         Serial serial;
@@ -191,7 +195,7 @@ TEST(Serial, RefusesUnreadyWrongVersionAndSilentEndpoints)
         service(serial, start);
         service(serial, start + 451ms);
         EXPECT_FALSE(serial.ready());
-        EXPECT_NE(serial.status().find("timed out"), std::string::npos);
+        EXPECT_NE(serial.status().dump().find("timed out"), std::string::npos);
     }
 }
 
@@ -222,6 +226,65 @@ TEST(Serial, ReopensAnAdapterWhenTheSamePicoLaterBecomesReady)
     pico.mounted = true;
     handshake(serial, pico, start + 500ms);
     EXPECT_TRUE(serial.ready()) << serial.status();
+}
+
+TEST(Serial, ConfirmsReleaseBeforeClosingForReload)
+{
+    Serial serial;
+    SimulatedPico pico;
+    const auto start = Clock::now();
+    handshake(serial, pico, start);
+    ASSERT_TRUE(serial.ready()) << serial.status();
+    pico.endpoint.reportSubmitted();
+
+    const wire::Report held{2, 0, 4};
+    ASSERT_TRUE(serial.submit(held));
+    service(serial, start + 5ms);
+    pico.receive(5);
+    ASSERT_EQ(pico.endpoint.nextReport(), held);
+    pico.endpoint.reportSubmitted();
+
+    // Leave a heartbeat in flight before requesting a release.
+    service(serial, start + 102ms);
+    std::jthread responder(
+        [&](std::stop_token stop)
+        {
+            while (!stop.stop_requested())
+            {
+                pico.receive(6);
+                std::this_thread::sleep_for(1ms);
+            }
+        });
+    serial.finishRemote();
+    EXPECT_TRUE(serial.ready()) << serial.status();
+    serial.close("configuration reloaded", Clock::now());
+    responder.request_stop();
+    responder.join();
+    EXPECT_EQ(pico.endpoint.nextReport(), wire::Report{});
+}
+
+TEST(Serial, BoundedReleaseFallsBackToPicoTimeoutOnSilence)
+{
+    Serial serial;
+    SimulatedPico pico;
+    handshake(serial, pico, Clock::now());
+    ASSERT_TRUE(serial.ready()) << serial.status();
+    pico.endpoint.reportSubmitted();
+
+    const wire::Report held{2, 0, 4};
+    ASSERT_TRUE(serial.submit(held));
+    service(serial, Clock::now());
+    pico.receive(5);
+    ASSERT_EQ(pico.endpoint.nextReport(), held);
+    pico.endpoint.reportSubmitted();
+
+    const auto start = Clock::now();
+    serial.finishRemote();
+    EXPECT_LT(Clock::now() - start, 500ms);
+    EXPECT_FALSE(serial.ready());
+    EXPECT_EQ(serial.fd(), -1);
+    pico.endpoint.tick(5 + wire::timeoutMs, true);
+    EXPECT_EQ(pico.endpoint.nextReport(), wire::Report{});
 }
 
 class DaemonFixture : public testing::Test
@@ -286,6 +349,57 @@ TEST_F(DaemonFixture, DefaultsLocalWithoutHardwareAndRejectsRemote)
     EXPECT_TRUE(client.serialDevices().starts_with('['));
     EXPECT_EQ(client.request("config validate"), "configuration valid");
     EXPECT_THROW(client.request("bogus"), ControlError);
+}
+
+TEST_F(DaemonFixture, StatusAcceptsJsonWhitespaceAndReorderedFields)
+{
+    const auto path = directory + "/fake.sock";
+    Fd listener(::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0));
+    ASSERT_TRUE(listener);
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    ASSERT_LT(path.size(), sizeof(address.sun_path));
+    std::copy(path.begin(), path.end(), address.sun_path);
+    ASSERT_EQ(bind(listener.get(), reinterpret_cast<sockaddr *>(&address),
+                   sizeof(address)),
+              0);
+    ASSERT_EQ(listen(listener.get(), 1), 0);
+
+    std::jthread server(
+        [&]
+        {
+            for (const std::string_view reply :
+                 {"OK  {\n \"unrelated\": {\"mode\":\"LOCAL\"},\n \"mode\" : "
+                  "\"REMOTE\" } ",
+                  "OK {\"mode\":42}", "OK {\"mode\":\"REMOTE\"} malformed"})
+            {
+                pollfd pending{listener.get(), POLLIN, 0};
+                ASSERT_EQ(poll(&pending, 1, 1000), 1);
+                Fd peer(accept(listener.get(), nullptr, nullptr));
+                ASSERT_TRUE(peer);
+                std::array<char, 32> request{};
+                ASSERT_EQ(recv(peer.get(), request.data(), request.size(), 0),
+                          10);
+                ASSERT_EQ(
+                    send(peer.get(), reply.data(), reply.size(), MSG_NOSIGNAL),
+                    static_cast<ssize_t>(reply.size()));
+            }
+        });
+    const Client client(path);
+    EXPECT_EQ(client.getStatus().mode, Mode::Remote);
+    EXPECT_THROW(client.getStatus(), ControlError);
+    EXPECT_THROW(client.getStatus(), ControlError);
+}
+
+TEST(JsonOutput, DeviceLabelsRoundTrip)
+{
+    auto input = adapter("/dev/example", "quote\" slash\\ line\n", "path");
+    input.links.push_back("/dev/alias\\name");
+    const auto output = Json::parse(deviceList({input}).dump());
+    ASSERT_TRUE(output.is_array());
+    ASSERT_EQ(output.size(), 1);
+    EXPECT_EQ(output[0]["serial"], input.serial);
+    EXPECT_EQ(output[0]["links"], input.links);
 }
 
 TEST_F(DaemonFixture, KeepsLastGoodConfigurationWhenReloadFails)

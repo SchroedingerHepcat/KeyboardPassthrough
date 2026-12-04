@@ -2,6 +2,7 @@
 
 #include <keypass/router.hpp>
 
+#include <nlohmann/json_fwd.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -67,7 +68,7 @@ struct Config
 Config loadConfig(const std::string &path, bool missingAllowed = false);
 Shortcut parseShortcut(std::string_view text, Action action);
 bool validBaud(unsigned baud);
-std::string quote(std::string_view value);
-std::string deviceList(const std::vector<Device> &devices);
+using Json = nlohmann::ordered_json;
+Json deviceList(const std::vector<Device> &devices);
 std::vector<Device> enumerate(void *context, std::string_view subsystem);
 } // namespace keypass::host

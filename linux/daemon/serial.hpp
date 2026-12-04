@@ -17,13 +17,17 @@ class Serial
     void close(std::string reason, Clock::time_point now);
     bool submit(const wire::Report &report);
     bool release();
+    // Confirm that the Pico has accepted the release into its HID queue.
+    // On failure, close the link and let the Pico watchdog clear the state.
+    void finishRemote();
     bool ready() const { return ready_; }
     int fd() const { return port_.get(); }
     short events() const;
-    std::string status() const;
+    Json status() const;
     std::string version() const { return firmware_; }
 
   private:
+    void waitForReply(Clock::time_point deadline);
     bool enqueue(wire::Frame frame);
     void read(Clock::time_point now);
     void write(Clock::time_point now);

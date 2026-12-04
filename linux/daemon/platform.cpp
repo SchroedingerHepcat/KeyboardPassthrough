@@ -4,10 +4,10 @@
 #include <cerrno>
 #include <cstring>
 #include <fstream>
-#include <iomanip>
 #include <libevdev/libevdev.h>
 #include <libudev.h>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <sstream>
 #include <system_error>
 #include <unistd.h>
@@ -294,63 +294,24 @@ Config loadConfig(const std::string &path, bool missingAllowed)
     return result;
 }
 
-std::string quote(std::string_view value)
+Json deviceList(const std::vector<Device> &devices)
 {
-    std::ostringstream out;
-    out << '"';
-    for (unsigned char ch : value)
-    {
-        if (ch == '"' || ch == '\\')
-        {
-            out << '\\' << ch;
-        }
-        else if (ch < 0x20)
-        {
-            out << "\\u00" << std::hex << std::setfill('0') << std::setw(2)
-                << static_cast<unsigned>(ch);
-        }
-        else
-        {
-            out << ch;
-        }
-    }
-    out << '"';
-    return out.str();
-}
-
-std::string deviceList(const std::vector<Device> &devices)
-{
-    std::string json = "[";
+    auto result = Json::array();
     for (const auto &device : devices)
     {
-        if (json.size() > 1)
-        {
-            json += ',';
-        }
-        json += "{\"node\":" + quote(device.node) +
-                ",\"vendor\":" + quote(device.vendor) +
-                ",\"product\":" + quote(device.product) +
-                ",\"serial\":" + quote(device.serial) +
-                ",\"id_serial\":" + quote(device.serialFull) +
-                ",\"interface\":" + quote(device.interface) +
-                ",\"path\":" + quote(device.physicalPath) +
-                ",\"port\":" + quote(device.port) +
-                ",\"event_capabilities\":" + quote(device.eventCapabilities) +
-                ",\"key_capabilities\":" + quote(device.keyCapabilities) +
-                ",\"links\":[";
-        bool first = true;
-        for (const auto &link : device.links)
-        {
-            if (!first)
-            {
-                json += ',';
-            }
-            first = false;
-            json += quote(link);
-        }
-        json += "]}";
+        result.push_back({{"node", device.node},
+                          {"vendor", device.vendor},
+                          {"product", device.product},
+                          {"serial", device.serial},
+                          {"id_serial", device.serialFull},
+                          {"interface", device.interface},
+                          {"path", device.physicalPath},
+                          {"port", device.port},
+                          {"event_capabilities", device.eventCapabilities},
+                          {"key_capabilities", device.keyCapabilities},
+                          {"links", device.links}});
     }
-    return json + ']';
+    return result;
 }
 
 std::vector<Device> enumerate(void *context, std::string_view subsystem)

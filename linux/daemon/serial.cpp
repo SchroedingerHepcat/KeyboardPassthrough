@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
+#include <nlohmann/json.hpp>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -172,6 +173,66 @@ bool Serial::submit(const wire::Report &report)
 
 bool Serial::release() { return ready_ && enqueue({wire::Type::Release}); }
 
+void Serial::finishRemote()
+{
+    if (!ready_)
+    {
+        return;
+    }
+    const auto deadline = Clock::now() + 150ms;
+    if (!release())
+    {
+        close("serial release queue full", Clock::now());
+        return;
+    }
+
+    // Finish any outstanding heartbeat before assigning the reply slot.
+    // A Ping behind Release confirms the Pico processed both in UART order.
+    waitForReply(deadline);
+    if (ready_ && Clock::now() < deadline)
+    {
+        replySequence_ = sequence_;
+        if (enqueue({wire::Type::Ping}))
+        {
+            reply_ = wire::Type::Status;
+            deadline_ = deadline;
+            waitForReply(deadline);
+            return;
+        }
+    }
+    if (ready_)
+    {
+        close("could not confirm Pico key release", Clock::now());
+    }
+}
+
+void Serial::waitForReply(Clock::time_point deadline)
+{
+    while (ready_ && reply_)
+    {
+        const auto remaining = deadline - Clock::now();
+        if (remaining <= Clock::duration::zero())
+        {
+            close("Pico key release confirmation timed out", Clock::now());
+            return;
+        }
+        pollfd watched{fd(), events(), 0};
+        const int result = poll(
+            &watched, 1,
+            std::chrono::ceil<std::chrono::milliseconds>(remaining).count());
+        if (result < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            close("poll failed during Pico key release", Clock::now());
+            return;
+        }
+        service(watched.revents, Clock::now());
+    }
+}
+
 short Serial::events() const
 {
     return static_cast<short>(POLLIN | (count_ ? POLLOUT : 0));
@@ -315,14 +376,15 @@ void Serial::receive(const wire::Frame &frame, Clock::time_point now)
     reply_.reset();
 }
 
-std::string Serial::status() const
+Json Serial::status() const
 {
-    return "{\"ready\":" + std::string(ready_ ? "true" : "false") +
-           ",\"open\":" + (port_ ? "true" : "false") +
-           ",\"firmware\":" + quote(firmware_) + ",\"protocol\":" +
-           (ready_ ? std::to_string(wire::version) : "null") +
-           ",\"baud\":" + std::to_string(baud_) +
-           ",\"error\":" + quote(error_) + ",\"resolved\":" +
-           (device_.node.empty() ? "[]" : deviceList({device_})) + '}';
+    return {{"ready", ready_},
+            {"open", bool(port_)},
+            {"firmware", firmware_},
+            {"protocol", ready_ ? Json(wire::version) : Json(nullptr)},
+            {"baud", baud_},
+            {"error", error_},
+            {"resolved",
+             device_.node.empty() ? Json::array() : deviceList({device_})}};
 }
 } // namespace keypass::host

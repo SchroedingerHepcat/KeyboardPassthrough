@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang clang-tidy libevdev-dev libudev-dev libsystemd-dev libtomlplusplus-dev libgtest-dev libgmock-dev pybind11-dev python3-dev
+          sudo apt-get install -y cmake ninja-build clang clang-tidy libevdev-dev libudev-dev libsystemd-dev libtomlplusplus-dev nlohmann-json3-dev libgtest-dev libgmock-dev pybind11-dev python3-dev
       - name: Build and test
         env:
           CC: ${{ matrix.compiler == 'clang' && 'clang' || 'gcc' }}
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libevdev-dev libudev-dev libsystemd-dev libtomlplusplus-dev libgtest-dev libgmock-dev
+          sudo apt-get install -y ninja-build libevdev-dev libudev-dev libsystemd-dev libtomlplusplus-dev nlohmann-json3-dev libgtest-dev libgmock-dev
           bash scripts/build-linux.sh debug -DKEYPASS_DEVICE_TESTS=ON -DKEYPASS_PYTHON=OFF
       - name: Check runner input support
         id: input

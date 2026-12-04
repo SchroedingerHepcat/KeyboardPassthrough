@@ -12,6 +12,7 @@
 #include <libevdev/libevdev.h>
 #include <libudev.h>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <poll.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
@@ -180,8 +181,8 @@ class Daemon
     std::string command(std::string_view request);
     void acceptPeer();
     void serve(Peer &peer);
-    std::string status() const;
-    std::string serialStatus() const;
+    Json status() const;
+    Json serialStatus() const;
 
     std::string configPath_;
     Config config_;
@@ -334,9 +335,11 @@ void Daemon::switchMode(Mode target)
             }
         }
     }
-    // Queue a release before any new remote reports. If the transport
-    // cannot accept it, close the session and let the Pico watchdog clear it.
-    if (!serial_.release() && serial_.ready())
+    if (target == Mode::Local)
+    {
+        serial_.finishRemote();
+    }
+    else if (!serial_.release() && serial_.ready())
     {
         serial_.close("serial release queue full", Clock::now());
     }
@@ -552,36 +555,31 @@ void Daemon::reload()
     dirty_ = true;
 }
 
-std::string Daemon::status() const
+Json Daemon::status() const
 {
-    std::string timing;
+    Json result = {{"mode", mode_ == Mode::Local ? "LOCAL" : "REMOTE"},
+                   {"keyboards", grabs_.size()},
+                   {"configured", config_.keyboards.size()},
+                   {"input_error", inputError_},
+                   {"serial", serialStatus()}};
 #ifdef KEYPASS_TIMING
-    timing = ",\"local_samples\":" + std::to_string(localSamples_) +
-             ",\"local_mean_ns\":" +
-             std::to_string(localSamples_ ? localSumNs_ / localSamples_ : 0) +
-             ",\"local_max_ns\":" + std::to_string(localMaxNs_);
+    result["local_samples"] = localSamples_;
+    result["local_mean_ns"] = localSamples_ ? localSumNs_ / localSamples_ : 0;
+    result["local_max_ns"] = localMaxNs_;
 #endif
-    return "{\"mode\":\"" +
-           std::string(mode_ == Mode::Local ? "LOCAL" : "REMOTE") +
-           "\",\"keyboards\":" + std::to_string(grabs_.size()) +
-           ",\"configured\":" + std::to_string(config_.keyboards.size()) +
-           ",\"input_error\":" + quote(inputError_) +
-           ",\"serial\":" + serialStatus() + timing + '}';
+    return result;
 }
 
-std::string Daemon::serialStatus() const
+Json Daemon::serialStatus() const
 {
     const auto &s = config_.serial;
     auto state = serial_.status();
-    state.pop_back();
-    return state + ",\"configured\":{\"link\":" + quote(s.link) +
-           ",\"path\":" + quote(s.physicalPath) +
-           ",\"serial\":" + quote(s.serial) +
-           ",\"id_serial\":" + quote(s.serialFull) +
-           ",\"vendor\":" + quote(s.vendor) +
-           ",\"product\":" + quote(s.product) +
-           ",\"interface\":" + quote(s.interface) +
-           ",\"port\":" + quote(s.port) + "}}";
+    state["configured"] = {
+        {"link", s.link},           {"path", s.physicalPath},
+        {"serial", s.serial},       {"id_serial", s.serialFull},
+        {"vendor", s.vendor},       {"product", s.product},
+        {"interface", s.interface}, {"port", s.port}};
+    return state;
 }
 
 std::string Daemon::command(std::string_view request)
@@ -596,24 +594,27 @@ std::string Daemon::command(std::string_view request)
         {
             throw std::runtime_error("Pico could not enter remote mode");
         }
-        return status();
+        return status().dump(-1, ' ', false, Json::error_handler_t::replace);
     }
     if (request == "status" || request == "doctor")
     {
-        return status();
+        return status().dump(-1, ' ', false, Json::error_handler_t::replace);
     }
     if (request == "devices")
     {
-        return deviceList(inputs_);
+        return deviceList(inputs_).dump(-1, ' ', false,
+                                        Json::error_handler_t::replace);
     }
     if (request == "serial list" || request == "serial discover")
     {
-        return deviceList(adapters_);
+        return deviceList(adapters_).dump(-1, ' ', false,
+                                          Json::error_handler_t::replace);
     }
     if (request == "serial status" || request == "serial inspect" ||
         request == "pico status")
     {
-        return serialStatus();
+        return serialStatus().dump(-1, ' ', false,
+                                   Json::error_handler_t::replace);
     }
     if (request == "pico version")
     {
@@ -807,7 +808,6 @@ void Daemon::run()
                 if (signal.ssi_signo != SIGHUP)
                 {
                     switchMode(Mode::Local);
-                    serial_.service(0, polled);
                     return;
                 }
                 try
