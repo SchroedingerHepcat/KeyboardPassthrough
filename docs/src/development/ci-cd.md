@@ -3,13 +3,14 @@
 Push feature branches and open reviewable pull requests against `master` or
 the documented parent feature when work is stacked. CI validates format,
 compilers, sanitizers, Pico firmware and Arch packages. Docs validate on pull
-requests, and deploy to Pages only from `master`. The optional physical
+requests and upload a preview for review. The separate Publish documentation
+workflow deploys to Pages from `master`. The optional physical
 workflow uses a runner labeled `keypass-hardware`.
 
 To enable Pages, open the repository's **Settings → Pages**. In **Build and
 deployment**, set **Source** to **GitHub Actions**. Under **Settings →
 Environments → github-pages**, restrict deployment branches to `master`.
-After merging the workflow, run **Actions → Documentation → Run workflow**
+After merging the workflow, run **Actions → Publish documentation → Run workflow**
 from `master`, or push a reviewed change to `master`. The deployment job and
 **Settings → Pages** give the verified live URL. Update the README with that
 URL when the first deployment succeeds.
