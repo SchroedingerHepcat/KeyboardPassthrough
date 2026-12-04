@@ -1,0 +1,93 @@
+name: CI
+on:
+  workflow_call:
+  pull_request:
+    branches: [master, 'feature/**']
+  push:
+    branches: [master, 'feature/**', 'fix/**', 'refactor/**', 'release/**']
+permissions:
+  contents: read
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck shfmt
+          python3 -m venv "$RUNNER_TEMP/format"
+          "$RUNNER_TEMP/format/bin/pip" install clang-format==19.1.7
+          find common linux pico tests -type f \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' \) -print0 |
+            xargs -0 "$RUNNER_TEMP/format/bin/clang-format" --dry-run --Werror
+          shellcheck scripts/*.sh packaging/arch/PKGBUILD
+          shfmt -i 4 -ci -d scripts/*.sh packaging/arch/PKGBUILD
+  linux:
+    name: Linux (${{ matrix.compiler }}, ${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+        preset: [debug, release]
+        include:
+          - compiler: clang
+            preset: sanitize
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang clang-tidy libevdev-dev libudev-dev libsystemd-dev libtomlplusplus-dev libgtest-dev libgmock-dev pybind11-dev python3-dev
+      - name: Build and test
+        env:
+          CC: ${{ matrix.compiler == 'clang' && 'clang' || 'gcc' }}
+          CXX: ${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }}
+          PRESET: ${{ matrix.preset }}
+        run: bash scripts/run-tests.sh "$PRESET" -DPython_EXECUTABLE=/usr/bin/python3
+      - name: Static analysis
+        if: matrix.compiler == 'clang' && matrix.preset == 'debug'
+        run: |
+          clang-tidy -p build/debug --warnings-as-errors='*' \
+            common/src/*.cpp linux/daemon/*.cpp
+      - name: Validate configuration and Python module
+        if: matrix.preset != 'sanitize'
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: |
+          "build/$PRESET/linux/keypass" config validate config/keypass.toml
+          PYTHONPATH="$PWD/build/$PRESET/linux" /usr/bin/python3 -c 'import keypass; assert hasattr(keypass, "Client")'
+  virtual-input:
+    name: Isolated virtual input
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libevdev-dev libudev-dev libsystemd-dev libtomlplusplus-dev libgtest-dev libgmock-dev
+          bash scripts/build-linux.sh debug -DKEYPASS_DEVICE_TESTS=ON -DKEYPASS_PYTHON=OFF
+          if sudo modprobe uinput && [[ -c /dev/uinput && -d /run/udev/data ]]; then
+            sudo ctest --test-dir build/debug -R '^host.virtual-input$' --output-on-failure --no-tests=error
+          else
+            echo 'Virtual input tests skipped: this runner lacks uinput or active udev.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+  pico:
+    name: RP2040 firmware
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+          git clone --branch 2.1.1 --depth 1 https://github.com/raspberrypi/pico-sdk.git "$RUNNER_TEMP/pico-sdk"
+          test "$(git -C "$RUNNER_TEMP/pico-sdk" rev-parse HEAD)" = bddd20f928ce76142793bef434d4f75f4af6e433
+          git -C "$RUNNER_TEMP/pico-sdk" submodule update --init --depth 1 lib/tinyusb
+          PICO_SDK_PATH="$RUNNER_TEMP/pico-sdk" bash scripts/build-pico.sh
+          bash scripts/check-firmware.sh build/pico/keypass-pico
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: keypass-pico
+          path: |
+            build/pico/keypass-pico.elf
+            build/pico/keypass-pico.bin
+            build/pico/keypass-pico.uf2
+          if-no-files-found: error

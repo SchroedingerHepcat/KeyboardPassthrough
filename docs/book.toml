@@ -1,0 +1,9 @@
+[book]
+title = "KeyPass"
+description = "Route selected Linux keyboards to a local PC or a Pico USB keyboard"
+language = "en"
+src = "src"
+
+[output.html]
+git-repository-url = "https://github.com/SchroedingerHepcat/KeyboardPassthrough"
+site-url = "/KeyboardPassthrough/"

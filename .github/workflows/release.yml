@@ -1,0 +1,68 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  validate-tag:
+    name: Verify release tag
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - run: |
+          tag=$GITHUB_REF_NAME
+          [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git merge-base --is-ancestor HEAD origin/master
+          grep -Fx "project(KeyPass VERSION ${tag#v} LANGUAGES CXX)" CMakeLists.txt
+          grep -Fx "project(KeyPassPico VERSION ${tag#v} LANGUAGES C CXX ASM)" pico/CMakeLists.txt
+          grep -Fx "pkgver=${tag#v}" packaging/arch/PKGBUILD
+  ci:
+    needs: validate-tag
+    uses: ./.github/workflows/ci.yml
+  package:
+    needs: validate-tag
+    uses: ./.github/workflows/package.yml
+  docs:
+    needs: validate-tag
+    uses: ./.github/workflows/docs.yml
+  publish:
+    name: Publish validated release
+    needs: [ci, package, docs]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: keypass-pico
+          path: build/release-artifacts/pico
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: keypass-arch
+          path: build/release-artifacts/arch
+      - name: Assemble and checksum release files
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          mkdir dist
+          cp build/release-artifacts/arch/*.pkg.tar.zst dist/
+          cp build/release-artifacts/pico/keypass-pico.uf2 "dist/keypass-pico-rp2040-$version.uf2"
+          git archive --format=tar.gz --prefix="keypass-$version/" -o "dist/keypass-$version-source.tar.gz" HEAD
+          cd dist
+          sha256sum ./* > SHA256SUMS
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Verify downloads against SHA256SUMS. Install the package on Arch
+          with pacman -U and follow the repository's first-run guide for
+          permissions and UART enrollment. Flash the RP2040 UF2 using BOOTSEL.
+          See CHANGELOG.md for changes and the hardware-validation status.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
