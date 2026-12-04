@@ -110,6 +110,8 @@ wire::Report Router::report() const
             overflow = true;
         }
     }
+    // Boot keyboards signal ErrorRollOver in every key slot, retaining
+    // modifiers. A partial list could look like a real key release.
     if (overflow)
     {
         for (std::size_t i = 2; i < report.size(); ++i)

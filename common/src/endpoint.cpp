@@ -9,6 +9,8 @@ void Endpoint::reset()
     active_ = false;
     head_ = 0;
     count_ = 0;
+    // USB may still be busy. Keep the empty report queued until it can
+    // replace the last report the host saw.
     enqueue({});
 }
 
