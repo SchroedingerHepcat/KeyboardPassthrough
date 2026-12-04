@@ -17,6 +17,8 @@ Discovery::Discovery() : signal_(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC))
     worker_ = std::jthread([this](std::stop_token stop) { work(stop); });
 }
 
+// Reconcile inventories rather than applying individual hotplug events.
+// A pending scan can absorb repeated notifications because it reads fresh state.
 void Discovery::request()
 {
     {
