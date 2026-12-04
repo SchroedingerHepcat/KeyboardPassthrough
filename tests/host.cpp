@@ -9,9 +9,12 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 #include <poll.h>
 #include <pty.h>
 #include <stdexcept>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -161,7 +164,7 @@ TEST(Serial, NegotiatesSendsOrderedStatesAndRecoversOnNewEndpoint)
     EXPECT_TRUE(serial.ready()) << serial.status();
     serial.refresh({nullptr, true}, 115200, start + 2102ms);
     EXPECT_FALSE(serial.ready());
-    EXPECT_NE(serial.status().find("ambiguous"), std::string::npos);
+    EXPECT_NE(serial.status().dump().find("ambiguous"), std::string::npos);
 }
 
 TEST(Serial, RefusesUnreadyWrongVersionAndSilentEndpoints)
@@ -173,7 +176,7 @@ TEST(Serial, RefusesUnreadyWrongVersionAndSilentEndpoints)
         pico.mounted = false;
         handshake(serial, pico, start);
         EXPECT_FALSE(serial.ready());
-        EXPECT_NE(serial.status().find("USB HID is unavailable"),
+        EXPECT_NE(serial.status().dump().find("USB HID is unavailable"),
                   std::string::npos);
     }
     {
@@ -182,7 +185,8 @@ TEST(Serial, RefusesUnreadyWrongVersionAndSilentEndpoints)
         pico.wrongVersion = true;
         handshake(serial, pico, start);
         EXPECT_FALSE(serial.ready());
-        EXPECT_NE(serial.status().find("incompatible"), std::string::npos);
+        EXPECT_NE(serial.status().dump().find("incompatible"),
+                  std::string::npos);
     }
     {
         Serial serial;
@@ -191,7 +195,7 @@ TEST(Serial, RefusesUnreadyWrongVersionAndSilentEndpoints)
         service(serial, start);
         service(serial, start + 451ms);
         EXPECT_FALSE(serial.ready());
-        EXPECT_NE(serial.status().find("timed out"), std::string::npos);
+        EXPECT_NE(serial.status().dump().find("timed out"), std::string::npos);
     }
 }
 
@@ -286,6 +290,57 @@ TEST_F(DaemonFixture, DefaultsLocalWithoutHardwareAndRejectsRemote)
     EXPECT_TRUE(client.serialDevices().starts_with('['));
     EXPECT_EQ(client.request("config validate"), "configuration valid");
     EXPECT_THROW(client.request("bogus"), ControlError);
+}
+
+TEST_F(DaemonFixture, StatusAcceptsJsonWhitespaceAndReorderedFields)
+{
+    const auto path = directory + "/fake.sock";
+    Fd listener(::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0));
+    ASSERT_TRUE(listener);
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    ASSERT_LT(path.size(), sizeof(address.sun_path));
+    std::copy(path.begin(), path.end(), address.sun_path);
+    ASSERT_EQ(bind(listener.get(), reinterpret_cast<sockaddr *>(&address),
+                   sizeof(address)),
+              0);
+    ASSERT_EQ(listen(listener.get(), 1), 0);
+
+    std::jthread server(
+        [&]
+        {
+            for (const std::string_view reply :
+                 {"OK  {\n \"unrelated\": {\"mode\":\"LOCAL\"},\n \"mode\" : "
+                  "\"REMOTE\" } ",
+                  "OK {\"mode\":42}", "OK {\"mode\":\"REMOTE\"} malformed"})
+            {
+                pollfd pending{listener.get(), POLLIN, 0};
+                ASSERT_EQ(poll(&pending, 1, 1000), 1);
+                Fd peer(accept(listener.get(), nullptr, nullptr));
+                ASSERT_TRUE(peer);
+                std::array<char, 32> request{};
+                ASSERT_EQ(recv(peer.get(), request.data(), request.size(), 0),
+                          10);
+                ASSERT_EQ(
+                    send(peer.get(), reply.data(), reply.size(), MSG_NOSIGNAL),
+                    static_cast<ssize_t>(reply.size()));
+            }
+        });
+    const Client client(path);
+    EXPECT_EQ(client.getStatus().mode, Mode::Remote);
+    EXPECT_THROW(client.getStatus(), ControlError);
+    EXPECT_THROW(client.getStatus(), ControlError);
+}
+
+TEST(JsonOutput, DeviceLabelsRoundTrip)
+{
+    auto input = adapter("/dev/example", "quote\" slash\\ line\n", "path");
+    input.links.push_back("/dev/alias\\name");
+    const auto output = Json::parse(deviceList({input}).dump());
+    ASSERT_TRUE(output.is_array());
+    ASSERT_EQ(output.size(), 1);
+    EXPECT_EQ(output[0]["serial"], input.serial);
+    EXPECT_EQ(output[0]["links"], input.links);
 }
 
 TEST_F(DaemonFixture, KeepsLastGoodConfigurationWhenReloadFails)

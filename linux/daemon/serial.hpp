@@ -20,7 +20,7 @@ class Serial
     bool ready() const { return ready_; }
     int fd() const { return port_.get(); }
     short events() const;
-    std::string status() const;
+    Json status() const;
     std::string version() const { return firmware_; }
 
   private:

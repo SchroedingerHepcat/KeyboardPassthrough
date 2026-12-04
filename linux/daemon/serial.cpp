@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
+#include <nlohmann/json.hpp>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -315,14 +316,15 @@ void Serial::receive(const wire::Frame &frame, Clock::time_point now)
     reply_.reset();
 }
 
-std::string Serial::status() const
+Json Serial::status() const
 {
-    return "{\"ready\":" + std::string(ready_ ? "true" : "false") +
-           ",\"open\":" + (port_ ? "true" : "false") +
-           ",\"firmware\":" + quote(firmware_) + ",\"protocol\":" +
-           (ready_ ? std::to_string(wire::version) : "null") +
-           ",\"baud\":" + std::to_string(baud_) +
-           ",\"error\":" + quote(error_) + ",\"resolved\":" +
-           (device_.node.empty() ? "[]" : deviceList({device_})) + '}';
+    return {{"ready", ready_},
+            {"open", bool(port_)},
+            {"firmware", firmware_},
+            {"protocol", ready_ ? Json(wire::version) : Json(nullptr)},
+            {"baud", baud_},
+            {"error", error_},
+            {"resolved",
+             device_.node.empty() ? Json::array() : deviceList({device_})}};
 }
 } // namespace keypass::host

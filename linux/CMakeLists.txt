@@ -3,13 +3,15 @@ pkg_check_modules(EVDEV REQUIRED IMPORTED_TARGET libevdev)
 pkg_check_modules(UDEV REQUIRED IMPORTED_TARGET libudev)
 pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 find_package(tomlplusplus CONFIG REQUIRED)
+find_package(nlohmann_json 3.11 CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
 add_library(keypass_platform STATIC daemon/platform.cpp daemon/serial.cpp
     daemon/discovery.cpp)
 target_include_directories(keypass_platform PUBLIC daemon)
 target_link_libraries(keypass_platform PUBLIC keypass_core PkgConfig::EVDEV
-    PkgConfig::UDEV tomlplusplus::tomlplusplus Threads::Threads)
+    PkgConfig::UDEV tomlplusplus::tomlplusplus Threads::Threads
+    nlohmann_json::nlohmann_json)
 
 add_executable(keypassd daemon/main.cpp)
 target_link_libraries(keypassd PRIVATE keypass_platform PkgConfig::SYSTEMD)
@@ -19,6 +21,7 @@ if(KEYPASS_TIMING)
 endif()
 
 add_library(keypass_client SHARED library/client.cpp)
+target_link_libraries(keypass_client PRIVATE nlohmann_json::nlohmann_json)
 target_include_directories(keypass_client PUBLIC library/include ../common/include)
 set_target_properties(keypass_client PROPERTIES VERSION ${PROJECT_VERSION}
     SOVERSION 0 OUTPUT_NAME keypass-client)

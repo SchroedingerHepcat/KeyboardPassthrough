@@ -9,6 +9,7 @@ pkgbase = keypass
 	makedepends = cmake
 	makedepends = git
 	makedepends = ninja
+	makedepends = nlohmann-json
 	makedepends = pybind11
 	depends = gcc-libs
 	depends = glibc

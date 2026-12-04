@@ -3,6 +3,7 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <nlohmann/json.hpp>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -102,13 +103,19 @@ void Client::toggle() const { request("toggle"); }
 Status Client::getStatus() const
 {
     auto json = request("status");
-    if (json.starts_with("{\"mode\":\"REMOTE\""))
+    try
     {
-        return {Mode::Remote, std::move(json)};
+        const auto payload = nlohmann::json::parse(json);
+        const auto mode = payload.at("mode").get<std::string>();
+        if (mode == "LOCAL" || mode == "REMOTE")
+        {
+            return {mode == "LOCAL" ? Mode::Local : Mode::Remote,
+                    std::move(json)};
+        }
     }
-    if (json.starts_with("{\"mode\":\"LOCAL\""))
+    catch (const nlohmann::json::exception &)
     {
-        return {Mode::Local, std::move(json)};
+        throw ControlError("invalid JSON status response or missing mode");
     }
     throw ControlError("invalid mode in status response");
 }
