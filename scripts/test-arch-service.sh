@@ -4,7 +4,7 @@ set -euo pipefail
 [[ -e /etc/keypass-ci-guest ]] || exit 2
 exec >/var/log/keypass-ci.log 2>&1
 trap 'systemctl --no-block poweroff' EXIT
-trap 'echo KEYPASS_VM_RESULT=FAIL at line "$LINENO"' ERR
+trap 'echo KEYPASS_VM_RESULT=FAIL at line "$LINENO"; journalctl --no-pager --unit=keypass.service --lines=25' ERR
 cd /root/keypass-fixture
 
 printf '\n' | bash scripts/install.sh --enable /root/keypass.pkg.tar.zst
