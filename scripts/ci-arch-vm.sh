@@ -16,7 +16,10 @@ stage=provision
 report_failure() {
     local details=
     if [[ $stage == console ]]; then
-        details=$(tail -15 "$work/console.log"; tail -40 "$work/guest.log")
+        details=$(
+            tail -15 "$work/console.log"
+            tail -40 "$work/guest.log"
+        )
     elif [[ -f $work/$stage.log ]]; then
         details=$(tr -d '\r' <"$work/$stage.log" |
             awk '/KEYPASS_VM_RESULT|error:|Error:|Failed|failed|panic|No such|not found|reboot:/ { print }' |
