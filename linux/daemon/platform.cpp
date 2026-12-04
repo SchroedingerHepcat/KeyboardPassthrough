@@ -72,7 +72,7 @@ bool Selector::matches(const Device &device) const
 // match would let enumeration order choose a different physical device.
 Resolution resolve(const Selector &selector, const std::vector<Device> &devices)
 {
-    Resolution result;
+    Resolution result{nullptr, false, selector.link};
     for (const auto &device : devices)
     {
         if (selector.matches(device))

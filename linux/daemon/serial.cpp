@@ -103,11 +103,12 @@ void Serial::refresh(const Resolution &resolution, unsigned baud,
             throw std::runtime_error(
                 "serial device number changed during open");
         }
-        for (const auto &link : device_.links)
+        if (!resolution.enrolledLink.empty())
         {
-            // A vanished or reassigned devlink is grounds to re-resolve.
+            // Recheck only the link used to enroll this adapter.
             struct stat linked{};
-            if (stat(link.c_str(), &linked) < 0 ||
+            if (stat(std::string(resolution.enrolledLink).c_str(), &linked) <
+                    0 ||
                 opened.st_rdev != linked.st_rdev)
             {
                 throw std::runtime_error("serial identity changed during open");
